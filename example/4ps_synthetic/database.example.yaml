@@ -1,0 +1,6 @@
+host: localhost
+user: your_user
+db: fourps
+pass: your_password
+port: 5432
+role: your_user
