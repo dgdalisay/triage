@@ -133,3 +133,38 @@ more.
 | New features | none | deductions, unclaimed grants, days to claim, holds, suspensions, reactivations, CMS cases, grievances, children by age, SWDI score and components |
 | Last as-of date | Oct 2025 | Jul 2025 (status window must end by Dec 2025) |
 | `feature_start_time` | 2019-01-01 | 2008-01-01, so registration and roster records before 2019 are used |
+
+---
+
+## Graduation model
+
+`experiment_graduation.yaml` and `label_graduation.sql` train a second set of models on
+the same cohort, features and time splits: the label is 1 if status 3 (Graduated due to
+improved level of well-being) is recorded in the next 6 months. Run it into its own
+database so its results don't mix with the dropout run:
+
+```bash
+python load_data.py --db database_grad.yaml     # a copy of database.yaml pointing at another database
+python run_experiment.py --db database_grad.yaml --config experiment_graduation.yaml \
+    --project-path "$PWD/triage_output_graduation"
+```
+
+Results on the sample data (10 test dates, 2.2% graduate in a 6-month window):
+
+| Model | Precision in top 10% | Recall in top 10% | AUC |
+|---|---|---|---|
+| Baseline: highest SWDI score | 0.048 | 0.230 | 0.774 |
+| Baseline: flagged Level 3 for validation, then longest enrolled | 0.081 | 0.390 | 0.789 |
+| Logistic regression | 0.089 | 0.431 | 0.870 |
+| Random forest | 0.090 | 0.432 | 0.871 |
+
+The models beat the simple rules only slightly at the top of the list. In the simulator,
+graduation among eligible households (Level 3, 5+ years in the program) is close to
+random from month to month, so there is little more to learn. Years since registration
+and the SWDI score are the main inputs.
+
+## Dashboards
+
+`dashboard/` holds the scripts that turn both runs into the dashboard data files
+(`build_v2_datasets.py`, then `build_grad_datasets.py`) and the three dashboard pages
+(results, program manager, case manager).

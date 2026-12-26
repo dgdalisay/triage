@@ -1,0 +1,535 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.fp-wrap { display: flex; flex-direction: column; gap: var(--cds-gap-xl); }
+.fp-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+.fp-lede { margin: var(--cds-gap-xs) 0 0; color: var(--color-fg); max-width: 60em; }
+.fp-note { border: 1px solid var(--color-border-line); border-left: 3px solid var(--color-warn); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.fp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--cds-gap-md); }
+.fp-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.fp-card h2, .fp-card h3 { margin: 0 0 var(--cds-gap-xs); font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); }
+.fp-sub { margin: 0 0 var(--cds-gap-md); color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.fp-big { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.1; display: inline-block; min-width: 2ch; }
+.fp-tile-label { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin-top: var(--cds-gap-xs); }
+.fp-chart { position: relative; min-height: 260px; width: 100%; }
+.fp-chart svg { display: block; width: 100%; overflow: visible; }
+.fp-chart text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+.fp-chart .fp-lbl { fill: var(--color-fg); }
+.fp-chart .domain, .fp-chart .tick line { stroke: var(--cds-chart-axis); }
+.fp-chart .fp-grid line { stroke: var(--cds-chart-grid); }
+.fp-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 2; }
+.fp-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-md); margin-top: var(--cds-gap-sm); }
+.fp-legend button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: var(--cds-font-size-caption); color: var(--color-fg); }
+.fp-legend button:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.fp-legend button[aria-pressed="true"] { text-decoration: underline; }
+.fp-sw { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+.fp-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--cds-gap-md); }
+.fp-tablewrap { overflow-x: auto; }
+.fp-table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.fp-table th, .fp-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.fp-table th.num, .fp-table td.num { text-align: right; }
+.fp-table th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); }
+.fp-yes { color: var(--color-bad); font-weight: var(--cds-font-weight-medium); }
+.fp-err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+.fp-details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+.fp-details p, .fp-details li { color: var(--color-fg-muted); max-width: 60em; }
+</style>
+<script>
+(function () {
+  const pct = (v, d = 0) => (v == null || isNaN(v)) ? '—' : (v * 100).toFixed(d) + '%';
+  window.fpPct = pct;
+  window.fpRows = (id) => { const r = dash.data(id); return r.status === 'ok' && Array.isArray(r.data) ? r.data : null; };
+  window.fpStatus = (id) => dash.data(id).status;
+  window.fpUnskel = (el, id) => { if (dash.data(id).status !== 'loading') el.classList.remove('dash-skeleton'); };
+  window.fpFail = (el, id) => {
+    const s = dash.data(id).status;
+    el.replaceChildren();
+    if (s === 'error') { const p = document.createElement('p'); p.className = 'fp-err'; p.textContent = 'This part could not load.'; el.append(p); }
+    else el.textContent = '—';
+  };
+  window.fpNum = d3.format(',');
+  // Palette: models keep one color each everywhere
+  window.fpModelColor = (name) => {
+    const order = ['Random forest', 'Logistic regression', 'Logistic regression (strong smoothing)', 'Decision tree (deeper)', 'Decision tree (simple)', 'Rule: fewest months paid', 'Rule: most grants not received'];
+    const i = order.indexOf(name);
+    if (name && name.startsWith('Rule')) return 'var(--cds-chart-muted)';
+    return dash.colors[Math.max(0, i) % dash.colors.length];
+  };
+  window.fpTip = (box) => {
+    let t = box.querySelector('.fp-tip');
+    if (!t) { t = document.createElement('div'); t.className = 'fp-tip'; t.hidden = true; box.append(t); }
+    return {
+      show(ev, lines) {
+        t.replaceChildren(...lines.map((l, i) => { const d = document.createElement('div'); d.textContent = l; if (i === 0) d.style.fontWeight = 'var(--cds-font-weight-medium)'; return d; }));
+        t.hidden = false;
+        const r = box.getBoundingClientRect();
+        let x = ev.clientX - r.left + 12, y = ev.clientY - r.top + 12;
+        if (x + t.offsetWidth > r.width) x = Math.max(0, ev.clientX - r.left - t.offsetWidth - 12);
+        t.style.left = x + 'px'; t.style.top = y + 'px';
+      },
+      hide() { t.hidden = true; }
+    };
+  };
+})();
+</script>
+<style>
+.fp-controls { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md) var(--cds-gap-xl); align-items: flex-end; }
+.fp-controls label { display: flex; flex-direction: column; gap: 4px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.fp-controls input[type=range] { width: min(320px, 70vw); }
+.fp-tiles6 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
+.fp-mid { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; display: inline-block; min-width: 2ch; }
+.fp-table tr.fp-picked td { background: color-mix(in srgb, var(--color-fg) 6%, transparent); font-weight: var(--cds-font-weight-medium); }
+.fp-table tbody tr[data-key] { cursor: pointer; }
+.fp-clear { all: unset; cursor: pointer; font-size: var(--cds-font-size-caption); text-decoration: underline; color: var(--color-fg-muted); }
+.fp-clear:focus-visible { outline: 2px solid var(--color-fg); }
+</style>
+
+<div class="fp-wrap" data-read lang="en">
+  <header id="top">
+    <h1 class="fp-title">4Ps early warning: program manager view</h1>
+    <p class="fp-lede">On the <b data-draw="lede_date" data-source="pm_summary" data-field="test_date" data-row="0">—</b> list, following up with the riskiest
+      <b data-draw="lede_list" data-source="pm_summary" data-field="on_list" data-row="0">—</b> households in
+      <b data-draw="lede_scope" data-source="pm_summary" data-field="scope" data-row="0">—</b> would reach
+      <b data-draw="lede_caught" data-source="pm_summary" data-field="caught" data-row="0">—</b> of the
+      <b data-draw="lede_drop" data-source="pm_summary" data-field="dropouts" data-row="0">—</b> households that dropped out in the next 6 months.</p>
+  </header>
+
+  <p class="fp-note" id="synthetic-note"><b>Sample 4Ps data, random forest models.</b> Every household and number here comes from sample data, not real 4Ps households, so use this page to decide what views you need, not to plan real caseloads. Version 2: dropout and graduation come from the client status history; which statuses count as dropout is provisional until DSWD confirms it.</p>
+
+  <section class="fp-card" id="controls" aria-label="Filters">
+    <div class="fp-controls">
+      <label>Risk list date
+        <select class="dash-select" data-draw="sel_date" data-source="pm" aria-label="Risk list date"></select>
+      </label>
+      <label>Region
+        <select class="dash-select" data-draw="sel_region" data-source="pm" aria-label="Region"></select>
+      </label>
+      <label><span>Follow-up capacity: top <b data-draw="pct_out">—</b>% of households (<span data-draw="pct_n" data-source="pm_summary" data-field="on_list" data-row="0">—</span> households)</span>
+        <input type="range" id="pct-slider" min="1" max="30" step="1" value="10" aria-label="Share of households staff can follow up">
+      </label>
+      <button type="button" class="fp-clear" id="reset-filters">Reset filters</button>
+    </div>
+  </section>
+
+  <section class="fp-tiles6" id="kpis" aria-label="Results for the chosen list">
+    <div class="fp-card" id="kpi-scope" data-embeddable>
+      <span class="fp-mid dash-skeleton" data-draw="k_active" data-source="pm_summary" data-field="active_households" data-row="0">—</span>
+      <div class="fp-tile-label">active households scored</div>
+    </div>
+    <div class="fp-card" id="kpi-list" data-embeddable>
+      <span class="fp-mid dash-skeleton" data-draw="k_list" data-source="pm_summary" data-field="on_list" data-row="0">—</span>
+      <div class="fp-tile-label">households on the follow-up list</div>
+    </div>
+    <div class="fp-card" id="kpi-caught" data-embeddable>
+      <span class="fp-mid dash-skeleton" data-draw="k_caught" data-source="pm_summary" data-field="caught" data-row="0">—</span>
+      <div class="fp-tile-label">of them dropped out (dropouts reached in time)</div>
+    </div>
+    <div class="fp-card" id="kpi-recall" data-embeddable>
+      <span class="fp-mid dash-skeleton" data-draw="k_recall" data-source="pm_summary" data-field="recall" data-row="0">—</span>
+      <div class="fp-tile-label">of all dropouts are on the list</div>
+    </div>
+    <div class="fp-card" id="kpi-precision" data-embeddable>
+      <span class="fp-mid dash-skeleton" data-draw="k_precision" data-source="pm_summary" data-field="precision" data-row="0">—</span>
+      <div class="fp-tile-label">hit rate: listed households that dropped out (vs <span data-draw="k_base" data-source="pm_summary" data-field="dropout_rate" data-row="0">—</span> overall)</div>
+    </div>
+    <div class="fp-card" id="kpi-missed" data-embeddable>
+      <span class="fp-mid dash-skeleton" data-draw="k_missed" data-source="pm_summary" data-field="missed" data-row="0">—</span>
+      <div class="fp-tile-label">dropouts not on the list (missed)</div>
+    </div>
+  </section>
+
+  <section class="fp-card" id="capacity" data-embeddable>
+    <h2>How much follow-up capacity do you need?</h2>
+    <p class="fp-sub">Share of dropouts reached as the list grows, for the chosen date and region. The dot is your current capacity. The dashed line is what a random list would reach. Each extra percent of households buys less as the curve flattens.</p>
+    <div class="fp-chart" data-draw="cap_chart" data-source="pm_capacity" style="min-height:280px"></div>
+  </section>
+
+  <section class="fp-card" id="regions" data-embeddable>
+    <h2>Where the flagged households are</h2>
+    <p class="fp-sub">One national list at your chosen capacity, split by region, for the chosen date. Compare each region's share flagged with its dropout rate. Click a region to focus the page on it.</p>
+    <div class="fp-chart" data-draw="reg_chart" data-source="pm_regions" style="min-height:480px"></div>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="pm_regions" data-row-key="region">
+        <thead><tr>
+          <th data-field="region">Region</th>
+          <th class="num" data-field="active_households">Active households</th>
+          <th class="num" data-field="on_list">On national list</th>
+          <th class="num" data-field="share_flagged">Share flagged</th>
+          <th class="num" data-field="dropouts">Dropouts</th>
+          <th class="num" data-field="dropout_rate">Dropout rate</th>
+          <th class="num" data-field="caught">Reached</th>
+          <th class="num" data-field="recall">Share of dropouts reached</th>
+        </tr></thead>
+        <tbody data-draw="reg_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="fp-two">
+    <section class="fp-card" id="trend" data-embeddable>
+      <h2>Is it steady over time?</h2>
+      <p class="fp-sub">For the chosen region and capacity, on each risk list date from July 2020 to January 2025.</p>
+      <div class="fp-chart" data-draw="trend_chart" data-source="pm_trend"></div>
+      <div class="fp-legend" data-draw="trend_legend"></div>
+    </section>
+    <section class="fp-card" id="fairness" data-embeddable>
+      <h2>Are some groups missed more?</h2>
+      <p class="fp-sub">Share of each group's dropouts that are on the list, for the chosen date, region and capacity. ★ marks the reference group. Small groups swing a lot from date to date.</p>
+      <div class="fp-tablewrap">
+        <table class="fp-table" data-source="pm_fairness" data-row-key="group">
+          <thead><tr>
+            <th data-field="trait">Trait</th><th data-field="group">Group</th>
+            <th class="num" data-field="households">Households</th>
+            <th class="num" data-field="dropouts">Dropouts</th>
+            <th class="num" data-field="recall">Reached</th>
+            <th class="num" data-field="recall_vs_reference">vs reference</th>
+          </tr></thead>
+          <tbody data-draw="fair_rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <section class="fp-card" id="graduation" data-embeddable>
+    <h2>Graduation planning: who is likely to graduate?</h2>
+    <p class="fp-sub">The graduation model ranks the same households by how likely they are to graduate in the next 6 months. At your chosen capacity, date and region, the top of that list is where exit validation and transition support would go first.</p>
+    <div class="fp-tiles6" aria-label="Graduation list results">
+      <div class="fp-card"><span class="fp-mid dash-skeleton" data-draw="g_list" data-source="pm_grad" data-field="on_list" data-row="0">—</span><div class="fp-tile-label">households on the graduation list</div></div>
+      <div class="fp-card"><span class="fp-mid dash-skeleton" data-draw="g_caught" data-source="pm_grad" data-field="caught" data-row="0">—</span><div class="fp-tile-label">of them graduated</div></div>
+      <div class="fp-card"><span class="fp-mid dash-skeleton" data-draw="g_grads" data-source="pm_grad" data-field="graduates" data-row="0">—</span><div class="fp-tile-label">households graduated in all</div></div>
+      <div class="fp-card"><span class="fp-mid dash-skeleton" data-draw="g_recall" data-source="pm_grad" data-field="recall" data-row="0">—</span><div class="fp-tile-label">of graduates are on the list</div></div>
+      <div class="fp-card"><span class="fp-mid dash-skeleton" data-draw="g_precision" data-source="pm_grad" data-field="precision" data-row="0">—</span><div class="fp-tile-label">hit rate (vs <span data-draw="g_base" data-source="pm_grad" data-field="graduation_rate" data-row="0">—</span> overall)</div></div>
+    </div>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="pm_grad_regions" data-row-key="region">
+        <thead><tr>
+          <th data-field="region">Region</th>
+          <th class="num" data-field="active_households">Active households</th>
+          <th class="num" data-field="on_list">On national graduation list</th>
+          <th class="num" data-field="graduates">Graduated</th>
+          <th class="num" data-field="graduation_rate">Graduation rate</th>
+          <th class="num" data-field="caught">Graduates on the list</th>
+        </tr></thead>
+        <tbody data-draw="g_reg_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details class="fp-details" id="how-to-read">
+    <summary>How to read this page</summary>
+    <ul>
+      <li><b>Risk list date</b>: the date the model scored every active household. Each date's list is checked against what happened in the following 6 months.</li>
+      <li><b>Follow-up capacity</b>: the share of households your staff can visit. The list is the riskiest households in that share, ranked by the random forest.</li>
+      <li><b>Dropout</b>: the household's client status changed to delisted, waived, moved out without notice, unlocated or suspended within 6 months. The grouping is provisional.</li>
+      <li><b>Graduation</b>: the household's status changed to Graduated (status 3) within 6 months. The graduation list uses a second random forest and the same capacity, date and region as the dropout list.</li>
+      <li><b>vs reference</b>: a group's share reached divided by the reference group's. Below 1.0 means the list misses that group's dropouts more often.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+// ---------- parsing and list logic shared by the calcs ----------
+window.pmCache = window.pmCache || new WeakMap();
+window.pmParse = (rows) => {
+  if (pmCache.has(rows)) return pmCache.get(rows);
+  const byDate = new Map();
+  for (const r of rows) {
+    const o = { date: r.test_date, rank: +r.national_rank, y: +r.dropped_out, g: +r.grad_rank, gy: +r.graduated, region: r.region, sex: r.sex_of_head, ip: r.ip_status, area: r.urban_rural, size: r.household_size_group };
+    if (!byDate.has(o.date)) byDate.set(o.date, []);
+    byDate.get(o.date).push(o);
+  }
+  for (const a of byDate.values()) a.sort((x, z) => x.rank - z.rank);
+  pmCache.set(rows, byDate);
+  return byDate;
+};
+window.pmParams = () => {
+  const p = dash.params();
+  return { date: p.test_date || '2025-01-01', region: p.region || '', pct: Math.min(30, Math.max(1, Number(p.list_pct) || 10)) };
+};
+window.pmScope = (byDate, date, region) => (byDate.get(date) || []).filter((r) => !region || r.region === region);
+window.pmList = (scope, pct) => scope.slice(0, Math.round(scope.length * pct / 100));
+window.pmStats = (scope, list) => {
+  const dropouts = d3.sum(scope, (r) => r.y), caught = d3.sum(list, (r) => r.y);
+  return { active_households: scope.length, on_list: list.length, dropouts, caught, missed: dropouts - caught,
+           recall: dropouts ? caught / dropouts : null, precision: list.length ? caught / list.length : null,
+           dropout_rate: scope.length ? dropouts / scope.length : null };
+};
+</script>
+
+<script>
+dash.calc('pm_summary', {
+  title: 'Results for the chosen list',
+  description: 'Households scored, on the list, dropouts reached and missed, for the chosen date, region and capacity.',
+  inputs: ['pm'],
+  fn: (pm) => {
+    const p = pmParams(), scope = pmScope(pmParse(pm), p.date, p.region);
+    return [{ test_date: p.date, scope: p.region || 'all regions', ...pmStats(scope, pmList(scope, p.pct)) }];
+  }
+});
+dash.calc('pm_capacity', {
+  title: 'Dropouts reached by list size',
+  description: 'For list sizes of 1% to 50% of households, the share of dropouts on the list, for the chosen date and region.',
+  inputs: ['pm'],
+  fn: (pm) => {
+    const p = pmParams(), scope = pmScope(pmParse(pm), p.date, p.region);
+    return d3.range(1, 51).map((k) => ({ list_pct: k, ...pmStats(scope, pmList(scope, k)) }));
+  }
+});
+dash.calc('pm_regions', {
+  title: 'National list by region',
+  description: 'One national list at the chosen capacity and date, split by region.',
+  inputs: ['pm'],
+  fn: (pm) => {
+    const p = pmParams(), scope = pmScope(pmParse(pm), p.date, ''), list = new Set(pmList(scope, p.pct));
+    return d3.groups(scope, (r) => r.region).map(([region, rs]) => {
+      const s = pmStats(rs, rs.filter((r) => list.has(r)));
+      return { region, ...s, share_flagged: s.on_list / s.active_households };
+    }).sort((a, b) => b.share_flagged - a.share_flagged);
+  }
+});
+dash.calc('pm_trend', {
+  title: 'Results on each risk list date',
+  description: 'Share of dropouts reached and hit rate on every date, for the chosen region and capacity.',
+  inputs: ['pm'],
+  fn: (pm) => {
+    const p = pmParams(), byDate = pmParse(pm);
+    return [...byDate.keys()].sort().map((d) => { const s = pmScope(byDate, d, p.region); return { test_date: d, ...pmStats(s, pmList(s, p.pct)) }; });
+  }
+});
+dash.calc('pm_fairness', {
+  title: 'Dropouts reached by group',
+  description: 'For the chosen date, region and capacity: each group\u2019s dropouts and the share on the list, compared with a reference group.',
+  inputs: ['pm'],
+  fn: (pm) => {
+    const p = pmParams(), scope = pmScope(pmParse(pm), p.date, p.region), list = new Set(pmList(scope, p.pct));
+    const traits = [['Sex of household head', 'sex', 'Male'], ['Indigenous Peoples status', 'ip', 'non-IP'], ['Urban or rural', 'area', 'rural'], ['Household size', 'size', '5-6']];
+    const out = [];
+    for (const [trait, key, ref] of traits) {
+      const groups = d3.groups(scope, (r) => r[key]).map(([g, rs]) => ({ g, rs, s: pmStats(rs, rs.filter((r) => list.has(r))) }));
+      const refRecall = (groups.find((x) => x.g === ref) || {}).s?.recall;
+      for (const { g, s } of groups.sort((a, b) => String(a.g).localeCompare(String(b.g))))
+        out.push({ trait, group: g, is_reference: g === ref, households: s.active_households, dropouts: s.dropouts, recall: s.recall,
+                   recall_vs_reference: refRecall && s.recall != null ? s.recall / refRecall : null });
+    }
+    return out;
+  }
+});
+dash.calc('pm_grad', {
+  title: 'Graduation list for the chosen date, region and capacity',
+  description: 'Households ranked by the graduation model: how many are on the list and how many graduated in the next 6 months.',
+  inputs: ['pm'],
+  fn: (pm) => {
+    const p = pmParams(), scope = pmScope(pmParse(pm), p.date, p.region).slice().sort((a, b) => a.g - b.g);
+    const list = scope.slice(0, Math.round(scope.length * p.pct / 100));
+    const graduates = d3.sum(scope, (r) => r.gy), caught = d3.sum(list, (r) => r.gy);
+    return [{ on_list: list.length, caught, graduates, recall: graduates ? caught / graduates : null,
+              precision: list.length ? caught / list.length : null, graduation_rate: scope.length ? graduates / scope.length : null }];
+  }
+});
+dash.calc('pm_grad_regions', {
+  title: 'National graduation list by region',
+  description: 'One national graduation list at the chosen capacity and date, split by region.',
+  inputs: ['pm'],
+  fn: (pm) => {
+    const p = pmParams(), scope = pmScope(pmParse(pm), p.date, '').slice().sort((a, b) => a.g - b.g);
+    const list = new Set(scope.slice(0, Math.round(scope.length * p.pct / 100)));
+    return d3.groups(scope, (r) => r.region).map(([region, rs]) => ({
+      region, active_households: rs.length, on_list: rs.filter((r) => list.has(r)).length, graduates: d3.sum(rs, (r) => r.gy),
+      graduation_rate: d3.sum(rs, (r) => r.gy) / rs.length, caught: d3.sum(rs.filter((r) => list.has(r)), (r) => r.gy)
+    })).sort((a, b) => b.on_list - a.on_list);
+  }
+});
+</script>
+
+<script>
+// ---------- controls ----------
+const one = (id) => { const r = dash.data(id); return r.status === 'ok' && r.data && r.data[0] ? r.data[0] : null; };
+dash.draw('sel_date', (sel) => {
+  const r = dash.data('pm');
+  const dates = r.status === 'ok' ? [...pmParse(r.data).keys()].sort().reverse() : [];
+  const fmt = d3.utcFormat('%B %Y');
+  sel.replaceChildren(...dates.map((d) => new Option(fmt(new Date(d + 'T00:00:00Z')), d)));
+  sel.value = pmParams().date;
+  sel.onchange = () => dash.setParams({ test_date: sel.value });
+});
+dash.draw('sel_region', (sel) => {
+  const r = dash.data('pm');
+  const regs = r.status === 'ok' ? [...new Set(r.data.map((x) => x.region))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [];
+  sel.replaceChildren(new Option('All regions', ''), ...regs.map((g) => new Option(g, g)));
+  sel.value = pmParams().region;
+  sel.onchange = () => dash.setParams({ region: sel.value || '' });
+});
+dash.draw('pct_out', (el) => { el.textContent = String(pmParams().pct); });
+document.querySelectorAll('#pct-slider').forEach((s) => {
+  s.addEventListener('input', () => dash.setParams({ list_pct: Number(s.value) }));
+});
+dash.onData(() => {
+  document.querySelectorAll('#pct-slider').forEach((s) => { if (document.activeElement !== s) s.value = String(pmParams().pct); });
+});
+document.querySelectorAll('#reset-filters').forEach((b) => b.addEventListener('click', () => dash.resetParams()));
+
+const fmtN = d3.format(','), fmtP = (v, d = 0) => v == null ? '—' : (v * 100).toFixed(d) + '%';
+const tile = (name, field, fmt) => dash.draw(name, (el) => {
+  const st = dash.data('pm_summary').status;
+  if (st !== 'loading') el.classList.remove('dash-skeleton');
+  const r = one('pm_summary'); el.textContent = r ? fmt(r[field]) : '—';
+});
+tile('k_active', 'active_households', fmtN); tile('k_list', 'on_list', fmtN); tile('k_caught', 'caught', fmtN);
+tile('k_recall', 'recall', (v) => fmtP(v)); tile('k_precision', 'precision', (v) => fmtP(v)); tile('k_missed', 'missed', fmtN);
+tile('k_base', 'dropout_rate', (v) => fmtP(v, 1)); tile('pct_n', 'on_list', fmtN);
+tile('lede_list', 'on_list', fmtN); tile('lede_caught', 'caught', fmtN); tile('lede_drop', 'dropouts', fmtN);
+tile('lede_scope', 'scope', (v) => v || '—');
+tile('lede_date', 'test_date', (v) => v ? d3.utcFormat('%B %Y')(new Date(v + 'T00:00:00Z')) : '—');
+</script>
+
+<script>
+// ---------- capacity chart ----------
+dash.draw('cap_chart', (el) => {
+  const r = dash.data('pm_capacity');
+  if (r.status !== 'ok' || !r.data || !r.data.length) return fpFail(el, 'pm_capacity');
+  el.replaceChildren();
+  const data = r.data, p = pmParams();
+  const W = el.clientWidth || 600, H = 280, m = { t: 12, r: 16, b: 34, l: 46 };
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img')
+    .attr('aria-label', 'Line chart of the share of dropouts reached as the follow-up list grows from 1% to 50% of households');
+  const x = d3.scaleLinear().domain([0, 50]).range([m.l, W - m.r]), y = d3.scaleLinear().domain([0, 1]).range([H - m.b, m.t]);
+  svg.append('g').attr('class', 'fp-grid').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')).tickSize(-(W - m.l - m.r))).call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(W / 90))).tickFormat((v) => v + '%'));
+  svg.append('text').attr('x', W - m.r).attr('y', H - 4).attr('text-anchor', 'end').text('share of households on the list');
+  svg.append('line').attr('x1', x(0)).attr('y1', y(0)).attr('x2', x(50)).attr('y2', y(0.5)).style('stroke', 'var(--cds-chart-reference)').attr('stroke-dasharray', '4 3');
+  svg.append('path').attr('fill', 'none').style('stroke', dash.colors[0]).attr('stroke-width', 2.5)
+    .attr('d', d3.line().x((d) => x(d.list_pct)).y((d) => y(d.recall ?? 0))([{ list_pct: 0, recall: 0 }, ...data]));
+  const cur = data.find((d) => d.list_pct === p.pct);
+  if (cur) {
+    svg.append('line').attr('x1', x(p.pct)).attr('x2', x(p.pct)).attr('y1', y(0)).attr('y2', y(cur.recall)).style('stroke', 'var(--cds-chart-reference)');
+    svg.append('circle').attr('cx', x(p.pct)).attr('cy', y(cur.recall)).attr('r', 6).style('fill', dash.colors[0]).style('stroke', 'var(--color-bg)').attr('stroke-width', 2);
+    const right = x(p.pct) < W * 0.6;
+    svg.append('text').attr('class', 'fp-lbl').attr('x', x(p.pct) + (right ? 10 : -10)).attr('y', y(cur.recall) + 18)
+      .attr('text-anchor', right ? 'start' : 'end').text(`top ${p.pct}%: ${fmtP(cur.recall)} of dropouts reached`);
+  }
+  const tip = fpTip(el);
+  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+    .on('pointermove', (ev) => {
+      const k = Math.max(1, Math.min(50, Math.round(x.invert(d3.pointer(ev)[0])))), d = data[k - 1];
+      tip.show(ev, [`Top ${k}% (${fmtN(d.on_list)} households)`, `Dropouts reached: ${fmtN(d.caught)} of ${fmtN(d.dropouts)} (${fmtP(d.recall)})`, `Hit rate: ${fmtP(d.precision, 1)}`]);
+    })
+    .on('pointerleave', () => tip.hide())
+    .on('click', (ev) => { const k = Math.max(1, Math.min(30, Math.round(x.invert(d3.pointer(ev)[0])))); dash.setParams({ list_pct: k }); });
+});
+
+// ---------- regions ----------
+dash.draw('reg_chart', (el) => {
+  const r = dash.data('pm_regions');
+  if (r.status !== 'ok' || !r.data || !r.data.length) return fpFail(el, 'pm_regions');
+  el.replaceChildren();
+  const data = r.data, picked = pmParams().region;
+  const W = el.clientWidth || 600, rowH = 24, m = { t: 22, r: 50, b: 26, l: 96 }, H = m.t + m.b + rowH * data.length;
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img')
+    .attr('aria-label', 'Bar chart of the share of each region\u2019s households on the national list, with each region\u2019s dropout rate marked');
+  const x = d3.scaleLinear().domain([0, d3.max(data, (d) => Math.max(d.share_flagged, d.dropout_rate)) * 1.15]).range([m.l, W - m.r]);
+  const y = d3.scaleBand().domain(data.map((d) => d.region)).range([m.t, H - m.b]).padding(0.25);
+  svg.append('g').attr('class', 'fp-grid').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 80))).tickFormat(d3.format('.0%')).tickSize(-(H - m.t - m.b))).call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0)).call((g) => g.select('.domain').remove()).selectAll('text').attr('class', 'fp-lbl');
+  const leg = svg.append('g').attr('transform', `translate(${m.l},10)`);
+  leg.append('rect').attr('width', 12).attr('height', 8).attr('y', -6).style('fill', dash.colors[0]);
+  leg.append('text').attr('x', 16).attr('dy', '0.1em').text('share flagged');
+  leg.append('line').attr('x1', 120).attr('x2', 120).attr('y1', -8).attr('y2', 4).style('stroke', 'var(--color-fg)').attr('stroke-width', 2);
+  leg.append('text').attr('x', 126).attr('dy', '0.1em').text('dropout rate');
+  const tip = fpTip(el);
+  const g = svg.append('g').selectAll('g').data(data).join('g').style('cursor', 'pointer')
+    .on('click', (ev, d) => dash.setParams({ region: picked === d.region ? '' : d.region }))
+    .on('pointermove', (ev, d) => tip.show(ev, [d.region, `On national list: ${fmtN(d.on_list)} of ${fmtN(d.active_households)} (${fmtP(d.share_flagged, 1)})`, `Dropout rate: ${fmtP(d.dropout_rate, 1)}`, `Dropouts reached: ${fmtN(d.caught)} of ${fmtN(d.dropouts)}`]))
+    .on('pointerleave', () => tip.hide());
+  g.append('rect').attr('x', x(0)).attr('y', (d) => y(d.region)).attr('height', y.bandwidth()).attr('width', (d) => x(d.share_flagged) - x(0)).attr('rx', 3)
+    .style('fill', dash.colors[0]).style('opacity', (d) => !picked || d.region === picked ? 1 : 0.35);
+  g.append('line').attr('x1', (d) => x(d.dropout_rate)).attr('x2', (d) => x(d.dropout_rate)).attr('y1', (d) => y(d.region) - 2).attr('y2', (d) => y(d.region) + y.bandwidth() + 2)
+    .style('stroke', 'var(--color-fg)').attr('stroke-width', 2);
+  g.append('text').attr('x', (d) => x(Math.max(d.share_flagged, d.dropout_rate)) + 6).attr('y', (d) => y(d.region) + y.bandwidth() / 2).attr('dy', '0.35em').text((d) => fmtP(d.share_flagged, 1));
+});
+dash.draw('reg_rows', (tb) => {
+  const r = dash.data('pm_regions');
+  if (r.status !== 'ok' || !r.data) { tb.replaceChildren(); return; }
+  const picked = pmParams().region;
+  tb.replaceChildren(...r.data.map((d) => {
+    const tr = document.createElement('tr'); tr.dataset.key = encodeURIComponent(d.region);
+    if (d.region === picked) tr.className = 'fp-picked';
+    [[d.region], [fmtN(d.active_households), 1], [fmtN(d.on_list), 1], [fmtP(d.share_flagged, 1), 1], [fmtN(d.dropouts), 1], [fmtP(d.dropout_rate, 1), 1], [fmtN(d.caught), 1], [fmtP(d.recall), 1]]
+      .forEach(([t, n]) => { const td = document.createElement('td'); td.textContent = t; if (n) td.className = 'num'; tr.append(td); });
+    tr.addEventListener('click', () => dash.setParams({ region: picked === d.region ? '' : d.region }));
+    return tr;
+  }));
+});
+
+// ---------- trend ----------
+dash.draw('trend_chart', (el) => {
+  const r = dash.data('pm_trend');
+  if (r.status !== 'ok' || !r.data || !r.data.length) return fpFail(el, 'pm_trend');
+  el.replaceChildren();
+  const data = r.data.map((d) => ({ ...d, _d: new Date(d.test_date + 'T00:00:00Z') }));
+  const series = [['Share of dropouts reached', 'recall', dash.colors[0], null], ['Hit rate', 'precision', dash.colors[1], null], ['Overall dropout rate', 'dropout_rate', 'var(--cds-chart-muted)', '4 3']];
+  const W = el.clientWidth || 500, H = 250, m = { t: 10, r: 14, b: 30, l: 44 };
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img')
+    .attr('aria-label', 'Line chart over time of the share of dropouts reached, the hit rate and the overall dropout rate');
+  const x = d3.scaleUtc().domain(d3.extent(data, (d) => d._d)).range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain([0, Math.max(0.1, d3.max(data, (d) => Math.max(d.recall || 0, d.precision || 0)))]).nice().range([H - m.b, m.t]);
+  svg.append('g').attr('class', 'fp-grid').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')).tickSize(-(W - m.l - m.r))).call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(W / 90))).tickFormat(d3.utcFormat('%b %Y')));
+  for (const [, k, c, dash_] of series) {
+    svg.append('path').attr('fill', 'none').style('stroke', c).attr('stroke-width', 2).attr('stroke-dasharray', dash_)
+      .attr('d', d3.line().defined((d) => d[k] != null).x((d) => x(d._d)).y((d) => y(d[k]))(data));
+    svg.append('g').selectAll('circle').data(data.filter((d) => d[k] != null)).join('circle').attr('cx', (d) => x(d._d)).attr('cy', (d) => y(d[k])).attr('r', 2.5).style('fill', c);
+  }
+  const tip = fpTip(el);
+  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+    .on('pointermove', (ev) => {
+      const xv = x.invert(d3.pointer(ev)[0]); const d = data.reduce((a, b) => Math.abs(b._d - xv) < Math.abs(a._d - xv) ? b : a);
+      tip.show(ev, [d3.utcFormat('%B %Y')(d._d), `Dropouts reached: ${fmtN(d.caught)} of ${fmtN(d.dropouts)} (${fmtP(d.recall)})`, `Hit rate: ${fmtP(d.precision, 1)}`, `Overall dropout rate: ${fmtP(d.dropout_rate, 1)}`]);
+    }).on('pointerleave', () => tip.hide());
+});
+dash.draw('trend_legend', (el) => {
+  const items = [['Share of dropouts reached', dash.colors[0], false], ['Hit rate', dash.colors[1], false], ['Overall dropout rate', 'var(--cds-chart-muted)', true]];
+  el.replaceChildren(...items.map(([n, c, dashed]) => {
+    const s = document.createElement('span'); s.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:var(--cds-font-size-caption)';
+    const sw = document.createElement('span'); sw.className = 'fp-sw'; sw.style.background = dashed ? `repeating-linear-gradient(90deg, ${c} 0 3px, transparent 3px 5px)` : c;
+    s.append(sw, document.createTextNode(n)); return s;
+  }));
+});
+
+// ---------- fairness ----------
+dash.draw('fair_rows', (tb) => {
+  const r = dash.data('pm_fairness');
+  if (r.status !== 'ok' || !r.data) { tb.replaceChildren(); return; }
+  tb.replaceChildren(...r.data.map((d) => {
+    const tr = document.createElement('tr'); tr.dataset.key = encodeURIComponent(d.group);
+    const ratio = d.recall_vs_reference;
+    [[d.trait], [(d.is_reference ? '★ ' : '') + d.group], [fmtN(d.households), 1], [fmtN(d.dropouts), 1], [fmtP(d.recall), 1], [ratio == null ? '—' : d3.format('.2f')(ratio) + '×', 1]]
+      .forEach(([t, n], i) => {
+        const td = document.createElement('td'); td.textContent = t; if (n) td.className = 'num';
+        if (i === 5 && ratio != null && !d.is_reference && ratio < 0.8) td.style.color = 'var(--color-bad)';
+        tr.append(td);
+      });
+    return tr;
+  }));
+});
+// ---------- graduation ----------
+const gTile = (name, field, fmt) => dash.draw(name, (el) => {
+  const st = dash.data('pm_grad').status;
+  if (st !== 'loading') el.classList.remove('dash-skeleton');
+  const r = one('pm_grad'); el.textContent = r ? fmt(r[field]) : '—';
+});
+gTile('g_list', 'on_list', fmtN); gTile('g_caught', 'caught', fmtN); gTile('g_grads', 'graduates', fmtN);
+gTile('g_recall', 'recall', (v) => fmtP(v)); gTile('g_precision', 'precision', (v) => fmtP(v)); gTile('g_base', 'graduation_rate', (v) => fmtP(v, 1));
+dash.draw('g_reg_rows', (tb) => {
+  const r = dash.data('pm_grad_regions');
+  if (r.status !== 'ok' || !r.data) { tb.replaceChildren(); return; }
+  const picked = pmParams().region;
+  tb.replaceChildren(...r.data.map((d) => {
+    const tr = document.createElement('tr'); tr.dataset.key = encodeURIComponent(d.region);
+    if (picked === d.region) tr.className = 'fp-picked';
+    [[d.region], [fmtN(d.active_households), 1], [fmtN(d.on_list), 1], [fmtN(d.graduates), 1], [fmtP(d.graduation_rate, 1), 1], [fmtN(d.caught), 1]]
+      .forEach(([t, n]) => { const td = document.createElement('td'); td.textContent = t; if (n) td.className = 'num'; tr.append(td); });
+    tr.addEventListener('click', () => dash.setParams({ region: picked === d.region ? '' : d.region }));
+    return tr;
+  }));
+});
+</script>

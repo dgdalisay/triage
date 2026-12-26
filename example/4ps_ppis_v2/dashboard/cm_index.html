@@ -1,0 +1,346 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.fp-wrap { display: flex; flex-direction: column; gap: var(--cds-gap-xl); }
+.fp-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+.fp-lede { margin: var(--cds-gap-xs) 0 0; color: var(--color-fg); max-width: 60em; }
+.fp-note { border: 1px solid var(--color-border-line); border-left: 3px solid var(--color-warn); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.fp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--cds-gap-md); }
+.fp-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.fp-card h2, .fp-card h3 { margin: 0 0 var(--cds-gap-xs); font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); }
+.fp-sub { margin: 0 0 var(--cds-gap-md); color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.fp-big { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.1; display: inline-block; min-width: 2ch; }
+.fp-tile-label { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin-top: var(--cds-gap-xs); }
+.fp-chart { position: relative; min-height: 260px; width: 100%; }
+.fp-chart svg { display: block; width: 100%; overflow: visible; }
+.fp-chart text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+.fp-chart .fp-lbl { fill: var(--color-fg); }
+.fp-chart .domain, .fp-chart .tick line { stroke: var(--cds-chart-axis); }
+.fp-chart .fp-grid line { stroke: var(--cds-chart-grid); }
+.fp-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 2; }
+.fp-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-md); margin-top: var(--cds-gap-sm); }
+.fp-legend button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: var(--cds-font-size-caption); color: var(--color-fg); }
+.fp-legend button:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.fp-legend button[aria-pressed="true"] { text-decoration: underline; }
+.fp-sw { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+.fp-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--cds-gap-md); }
+.fp-tablewrap { overflow-x: auto; }
+.fp-table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.fp-table th, .fp-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.fp-table th.num, .fp-table td.num { text-align: right; }
+.fp-table th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); }
+.fp-yes { color: var(--color-bad); font-weight: var(--cds-font-weight-medium); }
+.fp-err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+.fp-details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+.fp-details p, .fp-details li { color: var(--color-fg-muted); max-width: 60em; }
+</style>
+<script>
+(function () {
+  const pct = (v, d = 0) => (v == null || isNaN(v)) ? '—' : (v * 100).toFixed(d) + '%';
+  window.fpPct = pct;
+  window.fpRows = (id) => { const r = dash.data(id); return r.status === 'ok' && Array.isArray(r.data) ? r.data : null; };
+  window.fpStatus = (id) => dash.data(id).status;
+  window.fpUnskel = (el, id) => { if (dash.data(id).status !== 'loading') el.classList.remove('dash-skeleton'); };
+  window.fpFail = (el, id) => {
+    const s = dash.data(id).status;
+    el.replaceChildren();
+    if (s === 'error') { const p = document.createElement('p'); p.className = 'fp-err'; p.textContent = 'This part could not load.'; el.append(p); }
+    else el.textContent = '—';
+  };
+  window.fpNum = d3.format(',');
+  // Palette: models keep one color each everywhere
+  window.fpModelColor = (name) => {
+    const order = ['Random forest', 'Logistic regression', 'Logistic regression (strong smoothing)', 'Decision tree (deeper)', 'Decision tree (simple)', 'Rule: fewest months paid', 'Rule: most grants not received'];
+    const i = order.indexOf(name);
+    if (name && name.startsWith('Rule')) return 'var(--cds-chart-muted)';
+    return dash.colors[Math.max(0, i) % dash.colors.length];
+  };
+  window.fpTip = (box) => {
+    let t = box.querySelector('.fp-tip');
+    if (!t) { t = document.createElement('div'); t.className = 'fp-tip'; t.hidden = true; box.append(t); }
+    return {
+      show(ev, lines) {
+        t.replaceChildren(...lines.map((l, i) => { const d = document.createElement('div'); d.textContent = l; if (i === 0) d.style.fontWeight = 'var(--cds-font-weight-medium)'; return d; }));
+        t.hidden = false;
+        const r = box.getBoundingClientRect();
+        let x = ev.clientX - r.left + 12, y = ev.clientY - r.top + 12;
+        if (x + t.offsetWidth > r.width) x = Math.max(0, ev.clientX - r.left - t.offsetWidth - 12);
+        t.style.left = x + 'px'; t.style.top = y + 'px';
+      },
+      hide() { t.hidden = true; }
+    };
+  };
+})();
+</script>
+<style>
+.cm-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--cds-gap-md); align-items: start; }
+@media (max-width: 900px) { .cm-grid { grid-template-columns: minmax(0, 1fr); } }
+.cm-detail { position: sticky; top: 8px; }
+.cm-controls { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm) var(--cds-gap-md); align-items: flex-end; margin-bottom: var(--cds-gap-sm); }
+.cm-controls label { display: flex; flex-direction: column; gap: 4px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.cm-controls input[type=search] { font: inherit; padding: 6px 8px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-bg); color: var(--color-fg); min-width: 200px; }
+.cm-list { max-height: 640px; overflow: auto; }
+.cm-list table td { white-space: normal; }
+.cm-list tbody tr { cursor: pointer; }
+.cm-list tbody tr:hover td { background: color-mix(in srgb, var(--color-fg) 4%, transparent); }
+.cm-list tbody tr.cm-sel td { background: color-mix(in srgb, var(--color-fg) 8%, transparent); }
+.cm-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); border: 1px solid currentColor; }
+.cm-High { color: var(--color-bad); }
+.cm-Medium { color: var(--color-warn); }
+.cm-Low { color: var(--color-fg-muted); }
+.cm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
+.cm-mid { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; display: inline-block; min-width: 2ch; }
+.cm-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--cds-gap-sm); margin: var(--cds-gap-sm) 0 var(--cds-gap-md); }
+.cm-fact { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.cm-fact b { display: block; color: var(--color-fg); font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+.cm-reasons { margin: 0 0 var(--cds-gap-md); padding-left: 1.2em; }
+.cm-reasons li { margin-bottom: 4px; }
+.cm-actions { list-style: none; padding: 0; margin: 0 0 var(--cds-gap-md); }
+.cm-actions li { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 6px; }
+.cm-actions li::before { content: "☐"; color: var(--color-fg-muted); }
+.cm-h4 { margin: var(--cds-gap-md) 0 4px; font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+.cm-mini { position: relative; min-height: 120px; width: 100%; }
+.cm-mini svg { display: block; width: 100%; overflow: visible; }
+.cm-mini text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+.cm-mini .domain, .cm-mini .tick line { stroke: var(--cds-chart-axis); }
+/* */
+.cm-mini .fp-legend { margin-bottom: var(--cds-gap-sm); }
+.cm-hint { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+</style>
+
+<div class="fp-wrap" data-read lang="en">
+  <header id="top">
+    <h1 class="fp-title">My caseload: 500 households in Region V (Bicol)</h1>
+    <p class="fp-lede">Risk list as of January 2025. <b data-draw="lede_high" data-source="cm_summary" data-field="high" data-row="0">—</b> households are high priority and
+      <b data-draw="lede_med" data-source="cm_summary" data-field="medium" data-row="0">—</b> are medium. Start with them, from the top of the list. <b data-draw="lede_grad" data-source="cm_summary" data-field="grad_high" data-row="0">—</b> households look ready to graduate.</p>
+  </header>
+
+  <p class="fp-note" id="synthetic-note"><b>Sample 4Ps data, random forest models.</b> The households and IDs are sample data, not real 4Ps households. Version 2: dropout and graduation come from the client status history. Reasons come from what pushed the model's score up for each household; suggested actions are examples to discuss with the program team, not official guidance.</p>
+
+  <section class="cm-tiles" id="summary" aria-label="Caseload summary">
+    <div class="fp-card" id="tile-high" data-embeddable><span class="cm-mid dash-skeleton cm-High" data-draw="t_high" data-source="cm_summary" data-field="high" data-row="0">—</span><div class="fp-tile-label">high priority (top 5% nationally)</div></div>
+    <div class="fp-card" id="tile-medium" data-embeddable><span class="cm-mid dash-skeleton cm-Medium" data-draw="t_med" data-source="cm_summary" data-field="medium" data-row="0">—</span><div class="fp-tile-label">medium priority (top 5-15%)</div></div>
+    <div class="fp-card" id="tile-notrec" data-embeddable><span class="cm-mid dash-skeleton" data-draw="t_notrec" data-source="cm_summary" data-field="grants_not_received" data-row="0">—</span><div class="fp-tile-label">households that left a grant unclaimed in the last 6 months</div></div>
+    <div class="fp-card" id="tile-grad" data-embeddable><span class="cm-mid dash-skeleton" data-draw="t_grad" data-source="cm_summary" data-field="grad_high" data-row="0">—</span><div class="fp-tile-label">likely to graduate (top 5% nationally on the graduation model)</div></div>
+    <div class="fp-card" id="tile-skipped" data-embeddable><span class="cm-mid dash-skeleton" data-draw="t_skip" data-source="cm_summary" data-field="grants_skipped" data-row="0">—</span><div class="fp-tile-label">households with a month without a grant in the last 6 months</div></div>
+  </section>
+
+  <div class="cm-grid">
+    <section class="fp-card" id="priority-list" data-embeddable>
+      <h2>Priority list</h2>
+      <p class="fp-sub">Ranked by the model's risk score. Click a household to see why it's flagged and what to do.</p>
+      <div class="cm-controls">
+        <label>Priority
+          <select class="dash-select" id="prio-filter" aria-label="Priority">
+            <option value="">All</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option>
+          </select>
+        </label>
+        <label>Find a household ID
+          <input type="search" id="hh-search" placeholder="e.g. 0563" aria-label="Find a household ID">
+        </label>
+        <span class="cm-hint" data-draw="shown_count" data-source="cm_caseload">—</span>
+      </div>
+      <div class="fp-tablewrap cm-list">
+        <table class="fp-table" data-source="cm_caseload" data-row-key="hhid">
+          <thead><tr>
+            <th class="num" data-field="case_rank">#</th>
+            <th data-field="hhid">Household ID</th>
+            <th data-field="priority">Priority</th>
+            <th class="num" data-field="risk_score">Risk</th>
+            <th data-field="grad_readiness">Graduation</th>
+            <th data-field="reason_1">Main reason</th>
+          </tr></thead>
+          <tbody data-draw="list_rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="fp-card cm-detail" id="household-detail" data-embeddable aria-live="polite">
+      <div data-draw="detail" data-source="cm_caseload cm_history"></div>
+      <h3 class="cm-h4">Grants, last 24 months</h3>
+      <div class="cm-mini" data-draw="grant_chart" data-source="cm_history"></div>
+      <h3 class="cm-h4">F1KD health services received, per period</h3>
+      <div class="cm-mini" data-draw="f1kd_chart" data-source="cm_history"></div>
+      <h3 class="cm-h4">Wellbeing assessments (SWDI)</h3>
+      <p class="cm-hint" data-draw="swdi_list" data-source="cm_history">—</p>
+      <details class="fp-details" id="validation">
+        <summary>What happened next (for checking the model only)</summary>
+        <p>In real use nobody would know this yet. In the sample data, this household <b data-draw="outcome" data-source="cm_caseload">—</b> within 6 months.
+          Across the whole caseload, <span data-draw="outcome_all" data-source="cm_summary" data-field="dropped_high_medium" data-row="0">—</span> of the
+          <span data-draw="outcome_total" data-source="cm_summary" data-field="dropped_total" data-row="0">—</span> households that dropped out were high or medium priority. On graduation, this household <b data-draw="outcome_grad" data-source="cm_caseload">—</b>, and <span data-draw="grad_all" data-source="cm_summary" data-field="graduated_flagged" data-row="0">—</span> of the <span data-draw="grad_total" data-source="cm_summary" data-field="graduated_total" data-row="0">—</span> households that graduated were marked likely or possible.</p>
+      </details>
+    </section>
+  </div>
+
+  <details class="fp-details" id="how-to-read">
+    <summary>How to read this page</summary>
+    <ul>
+      <li><b>Risk score</b>: the dropout model's estimate of the chance the household is delisted, waives, moves out without notice, becomes unlocated or is suspended within 6 months. Most scores are low because dropout is rare (about 3 in 100 households).</li>
+      <li><b>Graduation</b>: from a second model that estimates the chance the household graduates within 6 months. Likely is the top 5% nationally, Possible the next 10%. Use it to plan exit validation and transition support.</li>
+      <li><b>Priority</b>: High is the riskiest 5% of all active households in the country, Medium the next 10%, Low the rest.</li>
+      <li><b>Reasons</b>: the household's records that pushed its score up the most, compared with a typical household. They show what the model noticed, not proof of what is wrong.</li>
+      <li><b>F1KD</b>: First 1000 Days health services for a child under 2 or a pregnant member. Only households with an F1KD grant are expected to receive them.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+dash.calc('cm_summary', {
+  title: 'Caseload summary',
+  description: 'Counts of households by priority and recent grant problems, across the 500-household caseload.',
+  inputs: ['cm_caseload'],
+  fn: (cm_caseload) => {
+    const n = (f) => cm_caseload.filter(f).length;
+    return [{
+      high: n((r) => r.priority === 'High'), medium: n((r) => r.priority === 'Medium'), low: n((r) => r.priority === 'Low'),
+      grants_not_received: n((r) => r.not_received_6m > 0), grants_skipped: n((r) => r.months_paid_6m < 6),
+      grad_high: n((r) => r.grad_readiness === 'High'), graduated_total: n((r) => r.graduated_next_6m === 'Yes'),
+      graduated_flagged: n((r) => r.graduated_next_6m === 'Yes' && r.grad_readiness !== 'Low'),
+      dropped_total: n((r) => r.dropped_out_next_6m === 'Yes'),
+      dropped_high_medium: n((r) => r.dropped_out_next_6m === 'Yes' && r.priority !== 'Low')
+    }];
+  }
+});
+
+window.cmState = window.cmState || { prio: '', q: '' };
+window.cmRows = () => { const r = dash.data('cm_caseload'); return r.status === 'ok' && Array.isArray(r.data) ? r.data : null; };
+window.cmSelected = () => {
+  const rows = cmRows(); if (!rows) return null;
+  const hh = dash.params().hh;
+  return rows.find((r) => r.hhid === hh) || rows.slice().sort((a, b) => a.case_rank - b.case_rank)[0];
+};
+window.cmHistory = (hhid) => { const r = dash.data('cm_history'); return r.status === 'ok' && Array.isArray(r.data) ? r.data.filter((h) => h.hhid === hhid) : null; };
+
+const sum1 = (name, field) => dash.draw(name, (el) => {
+  const r = dash.data('cm_summary');
+  if (r.status !== 'loading') el.classList.remove('dash-skeleton');
+  el.textContent = r.status === 'ok' && r.data && r.data[0] ? d3.format(',')(r.data[0][field]) : '—';
+});
+sum1('t_high', 'high'); sum1('t_med', 'medium'); sum1('t_notrec', 'grants_not_received'); sum1('t_skip', 'grants_skipped');
+sum1('lede_high', 'high'); sum1('lede_med', 'medium'); sum1('outcome_all', 'dropped_high_medium'); sum1('outcome_total', 'dropped_total');
+sum1('t_grad', 'grad_high'); sum1('lede_grad', 'grad_high'); sum1('grad_all', 'graduated_flagged'); sum1('grad_total', 'graduated_total');
+
+document.querySelectorAll('#prio-filter').forEach((s) => s.addEventListener('change', () => { cmState.prio = s.value; dash.draw('list_rows'); dash.draw('shown_count'); }));
+document.querySelectorAll('#hh-search').forEach((s) => s.addEventListener('input', () => { cmState.q = s.value.trim(); dash.draw('list_rows'); dash.draw('shown_count'); }));
+window.cmFiltered = () => (cmRows() || []).filter((r) => (!cmState.prio || r.priority === cmState.prio) && (!cmState.q || r.hhid.includes(cmState.q)))
+  .sort((a, b) => a.case_rank - b.case_rank);
+
+dash.draw('shown_count', (el) => { const rows = cmRows(); el.textContent = rows ? `Showing ${cmFiltered().length} of ${rows.length}` : '—'; });
+dash.draw('list_rows', (tb) => {
+  const rows = cmRows();
+  if (!rows) {
+    tb.replaceChildren();
+    if (dash.data('cm_caseload').status === 'error') { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 5; td.className = 'fp-err'; td.textContent = 'The caseload could not load.'; tr.append(td); tb.append(tr); }
+    return;
+  }
+  const sel = cmSelected();
+  tb.replaceChildren(...cmFiltered().map((r) => {
+    const tr = document.createElement('tr'); tr.dataset.key = encodeURIComponent(r.hhid); tr.tabIndex = 0;
+    if (sel && r.hhid === sel.hhid) tr.className = 'cm-sel';
+    const cells = [[String(r.case_rank), 'num'], [r.hhid], [null], [d3.format('.3f')(r.risk_score), 'num'], [r.grad_readiness === 'Low' ? '' : (r.grad_readiness === 'High' ? 'Likely' : 'Possible')], [r.reason_1 || 'No strong warning signs']];
+    cells.forEach(([t, cls], i) => {
+      const td = document.createElement('td'); if (cls) td.className = cls;
+      if (i === 2) { const b = document.createElement('span'); b.className = 'cm-badge cm-' + r.priority; b.textContent = r.priority; td.append(b); }
+      else td.textContent = t;
+      tr.append(td);
+    });
+    const pick = () => dash.setParams({ hh: r.hhid });
+    tr.addEventListener('click', pick);
+    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    return tr;
+  }));
+});
+
+dash.draw('detail', (el) => {
+  const r = cmSelected();
+  el.replaceChildren();
+  if (!r) { el.textContent = dash.data('cm_caseload').status === 'error' ? 'The caseload could not load.' : '—'; return; }
+  const h = document.createElement('h2'); h.textContent = `#${r.case_rank} · ${r.hhid} `;
+  const b = document.createElement('span'); b.className = 'cm-badge cm-' + r.priority; b.textContent = r.priority + ' priority'; h.append(b);
+  const sub = document.createElement('p'); sub.className = 'fp-sub';
+  sub.textContent = `Risk score ${d3.format('.3f')(r.risk_score)}, riskier than ${d3.format('.1f')(100 - r.national_percentile)}% of active households nationally.`;
+  const facts = document.createElement('div'); facts.className = 'cm-facts';
+  const lvl = { 1: 'Level 1', 2: 'Level 2', 3: 'Level 3' }[r.swdi_level] || 'Not assessed';
+  [['Grants paid, last 6 months', `${r.months_paid_6m} of 6`], ['Unclaimed, last 6 months', String(r.not_received_6m)], ['Conditions missed, last 6 months', String(r.noncompliant_6m)], ['Latest SWDI level', lvl],
+   ['F1KD grant', r.f1kd_eligible === 'Yes' ? `Yes, ${r.f1kd_services_1y} services in 1 yr` : 'No'], ['Household', `${r.household_size} members, ${r.urban_rural}`],
+   ['Head of household', `${r.sex_of_head}${r.ip_status === 'IP' ? ', IP' : ''}`], ['Registered', d3.utcFormat('%b %Y')(new Date(r.enrolled + 'T00:00:00Z'))], ['Graduation readiness', `${r.grad_readiness} (score ${d3.format('.2f')(r.grad_score)})`]]
+    .forEach(([k, v]) => { const d = document.createElement('div'); d.className = 'cm-fact'; const bb = document.createElement('b'); bb.textContent = v; d.append(bb, document.createTextNode(k)); facts.append(d); });
+  const h1 = document.createElement('h3'); h1.className = 'cm-h4'; h1.textContent = 'Why the model flags this household';
+  const ol = document.createElement('ol'); ol.className = 'cm-reasons';
+  const reasons = [r.reason_1, r.reason_2, r.reason_3].filter(Boolean);
+  (reasons.length ? reasons : ['No strong warning signs']).forEach((t) => { const li = document.createElement('li'); li.textContent = t; ol.append(li); });
+  const h2 = document.createElement('h3'); h2.className = 'cm-h4'; h2.textContent = 'Suggested next steps';
+  const ul = document.createElement('ul'); ul.className = 'cm-actions';
+  const acts = [...new Set([r.action_1, r.action_2, r.action_3].filter(Boolean))];
+  (acts.length ? acts : ['Routine monitoring.']).forEach((t) => { const li = document.createElement('li'); const s = document.createElement('span'); s.textContent = t; li.append(s); ul.append(li); });
+  el.append(h, sub, facts, h1, ol, h2, ul);
+});
+
+dash.draw('grant_chart', (el) => {
+  const r = cmSelected(), hist = r && cmHistory(r.hhid);
+  el.replaceChildren();
+  if (!hist) { el.textContent = '—'; return; }
+  const asOf = new Date('2025-01-01T00:00:00Z');
+  const months = d3.utcMonths(d3.utcMonth.offset(asOf, -24), asOf);
+  const by = new Map(hist.filter((h) => h.kind === 'grant').map((h) => [h.date, h]));
+  const data = months.map((m) => { const k = d3.utcFormat('%Y-%m-%d')(m); const g = by.get(k); return { m, amount: g ? g.value : 0, status: g ? (g.received == null ? 'Not settled yet' : (g.received === -1 ? 'On hold' : (g.received ? 'Claimed' : 'Unclaimed'))) : 'No grant' }; });
+  const W = el.clientWidth || 360, H = 130, mg = { t: 6, r: 6, b: 22, l: 44 };
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Monthly grant amounts for the last 24 months, marking grants claimed, left unclaimed, on hold or not settled yet, and months without a grant');
+  const x = d3.scaleBand().domain(months).range([mg.l, W - mg.r]).padding(0.15);
+  const y = d3.scaleLinear().domain([0, Math.max(1000, d3.max(data, (d) => d.amount))]).nice().range([H - mg.b, mg.t]);
+  svg.append('g').attr('transform', `translate(${mg.l},0)`).call(d3.axisLeft(y).ticks(3).tickFormat((v) => '₱' + d3.format(',')(v)));
+  svg.append('g').attr('transform', `translate(0,${H - mg.b})`).call(d3.axisBottom(x).tickValues(months.filter((m, i) => i % 6 === 0)).tickFormat(d3.utcFormat('%b %y')));
+  const color = { 'Claimed': dash.colors[0], 'Not settled yet': 'color-mix(in srgb, ' + dash.colors[0] + ' 40%, transparent)', 'Unclaimed': 'var(--color-bad)', 'On hold': 'var(--color-warn)', 'No grant': 'var(--cds-chart-muted)' };
+  const tip = fpTip(el);
+  svg.append('g').selectAll('rect').data(data).join('rect').attr('x', (d) => x(d.m)).attr('width', x.bandwidth())
+    .attr('y', (d) => d.status === 'No grant' ? H - mg.b - 4 : y(d.amount)).attr('height', (d) => d.status === 'No grant' ? 4 : y(0) - y(d.amount))
+    .style('fill', (d) => color[d.status])
+    .on('pointermove', (ev, d) => tip.show(ev, [d3.utcFormat('%B %Y')(d.m), d.status === 'No grant' ? 'No grant this month' : `₱${d3.format(',')(d.amount)}, ${d.status.toLowerCase()}`]))
+    .on('pointerleave', () => tip.hide());
+  const lg = document.createElement('div'); lg.className = 'fp-legend';
+  Object.entries(color).forEach(([k, c]) => { const s = document.createElement('span'); s.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:var(--cds-font-size-caption)'; const sw = document.createElement('span'); sw.className = 'fp-sw'; sw.style.height = '10px'; sw.style.background = c; s.append(sw, document.createTextNode(k)); lg.append(s); });
+  el.append(lg);
+});
+
+dash.draw('f1kd_chart', (el) => {
+  const r = cmSelected(), hist = r && cmHistory(r.hhid);
+  el.replaceChildren();
+  if (!hist) { el.textContent = '—'; return; }
+  if (r.f1kd_eligible !== 'Yes' && !hist.some((h) => h.kind === 'f1kd')) {
+    const p = document.createElement('p'); p.className = 'cm-hint'; p.textContent = 'No F1KD grant in the last 2 years, so no health services are expected.'; el.append(p); return;
+  }
+  const asOf = new Date('2025-01-01T00:00:00Z');
+  const periods = d3.utcMonth.every(2).range(d3.utcMonth.offset(asOf, -24), asOf).filter((m) => m.getUTCMonth() % 2 === 1);
+  const by = new Map(hist.filter((h) => h.kind === 'f1kd').map((h) => [h.date, h.value]));
+  const data = periods.map((m) => ({ m, n: by.get(d3.utcFormat('%Y-%m-%d')(m)) || 0 }));
+  const W = el.clientWidth || 360, H = 110, mg = { t: 6, r: 6, b: 22, l: 44 };
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Number of F1KD health services received in each two-month period, out of 4');
+  const x = d3.scaleBand().domain(periods).range([mg.l, W - mg.r]).padding(0.2);
+  const y = d3.scaleLinear().domain([0, 4]).range([H - mg.b, mg.t]);
+  svg.append('g').attr('transform', `translate(${mg.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat((v) => v + ' of 4'));
+  svg.append('g').attr('transform', `translate(0,${H - mg.b})`).call(d3.axisBottom(x).tickValues(periods.filter((m, i) => i % 3 === 0)).tickFormat(d3.utcFormat('%b %y')));
+  const tip = fpTip(el);
+  svg.append('g').selectAll('rect').data(data).join('rect').attr('x', (d) => x(d.m)).attr('width', x.bandwidth())
+    .attr('y', (d) => y(Math.max(d.n, 0.08))).attr('height', (d) => y(0) - y(Math.max(d.n, 0.08)))
+    .style('fill', (d) => d.n === 0 ? 'var(--cds-chart-muted)' : dash.colors[2 % dash.colors.length])
+    .on('pointermove', (ev, d) => tip.show(ev, [`Period starting ${d3.utcFormat('%B %Y')(d.m)}`, `${d.n} of 4 services complied with`]))
+    .on('pointerleave', () => tip.hide());
+});
+
+dash.draw('swdi_list', (el) => {
+  const r = cmSelected(), hist = r && cmHistory(r.hhid);
+  if (!hist) { el.textContent = '—'; return; }
+  const w = hist.filter((h) => h.kind === 'swdi').sort((a, b) => a.date.localeCompare(b.date));
+  const name = { 1: 'Level 1 (survival)', 2: 'Level 2 (subsistence)', 3: 'Level 3 (self-sufficient)' };
+  el.textContent = w.length ? w.map((h) => `${d3.utcFormat('%b %Y')(new Date(h.date + 'T00:00:00Z'))}: ${name[h.value]}`).join('  →  ') : 'No assessment on record.';
+});
+
+dash.draw('outcome', (el) => {
+  const r = cmSelected();
+  el.textContent = r ? (r.dropped_out_next_6m === 'Yes' ? 'dropped out' : 'did not drop out') : '—';
+});
+dash.draw('outcome_grad', (el) => {
+  const r = cmSelected();
+  el.textContent = r ? (r.graduated_next_6m === 'Yes' ? 'graduated' : 'did not graduate') : '—';
+});
+</script>
