@@ -1,0 +1,376 @@
+# Version 2 of the 4Ps dropout experiment, built on tables shaped like the Pantawid
+# information system (PPIS) in the PPPP data dictionary. Same question as version 1:
+# which households still in the program will drop out in the next 6 months?
+# What changed from version 1 is listed in README.md.
+config_version: 'v8'
+model_comment: '4ps-ppis-dropout-v2'
+random_seed: 2026
+
+# ---------------------------------------------------------------------------
+# Time. Sample data covers Jan 2019 to Dec 2025. Labels come from status changes,
+# so a 6-month window must end by Dec 2025: the last as-of date is Jul 2025.
+# (Version 1 could go to Oct 2025.) Everything else matches version 1.
+# ---------------------------------------------------------------------------
+temporal_config:
+    feature_start_time: '2008-01-01'   # 4Ps start; registration and roster records predate 2019
+    feature_end_time: '2025-07-01'
+    label_start_time: '2020-01-01'
+    label_end_time: '2025-07-01'
+    model_update_frequency: '6month'
+    training_as_of_date_frequencies: ['3month']
+    test_as_of_date_frequencies: ['3month']
+    max_training_histories: ['2year']
+    test_durations: ['0day']
+    training_label_timespans: ['6month']
+    test_label_timespans: ['6month']
+
+cohort_config:
+    filepath: 'cohort.sql'
+    name: 'active_status_on_payroll'
+
+label_config:
+    filepath: 'label.sql'
+    name: 'dropout_status_6m'
+
+# ---------------------------------------------------------------------------
+# Features: summaries of each household's recent history, computed as of each date.
+# ---------------------------------------------------------------------------
+feature_aggregations:
+    # Payroll (tbl_payroll_history_v3), known when the payroll is generated
+    -
+        prefix: 'payroll'
+        from_obj: 'semantic.payroll'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -   # months with a payroll row (gaps show up as a lower count)
+                quantity:
+                    months_paid: '*'
+                metrics: ['count']
+            -   # months with grants put on hold
+                quantity: 'on_hold'
+                metrics: ['sum']
+            -   # months with a deduction, and how much was deducted
+                quantity: 'deducted'
+                metrics: ['sum']
+            -
+                quantity: 'deduction'
+                metrics: ['sum']
+            -
+                quantity: 'net_amount'
+                metrics: ['avg']
+            -
+                quantity: 'f1kd_eligible'
+                metrics: ['max']
+        intervals: ['3month', '6month', '1year', '2year']
+    # Claims, known 3 months after the payroll month
+    -
+        prefix: 'claims'
+        from_obj: 'semantic.claims'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity: 'unclaimed'
+                metrics: ['sum', 'avg']
+            -
+                quantity: 'days_to_claim'
+                metrics: ['avg', 'max']
+                imputation:
+                    all:
+                        type: 'mean'
+        intervals: ['6month', '1year']
+    # Time in the program
+    -
+        prefix: 'tenure'
+        from_obj: 'semantic.households'
+        knowledge_date_column: 'registration_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    months_since_registration: "('{collate_date}'::date - registration_date) / 30.4"
+                metrics: ['max']
+        intervals: ['all']
+    # Compliance (tbl_napa_education, tbl_napa_health): every monitored member, every period
+    -
+        prefix: 'cvs'
+        from_obj: 'semantic.compliance'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    monitored: '*'
+                metrics: ['count']
+            -
+                quantity: 'noncompliant'
+                metrics: ['sum', 'avg']
+        categoricals_imputation:
+            all:
+                type: 'zero'
+        categoricals:
+            -
+                column: 'domain'
+                choices: ['education', 'health']
+                metrics: ['sum']
+        intervals: ['6month', '1year', '2year']
+    # Non-compliance by type (tbl_cvs_noncompliant)
+    -
+        prefix: 'noncomp'
+        from_obj: 'semantic.noncompliance'
+        knowledge_date_column: 'knowledge_date'
+        categoricals_imputation:
+            all:
+                type: 'zero'
+        categoricals:
+            -
+                column: 'compliance_type'
+                choices: ['education', 'health', 'fds']
+                metrics: ['sum']
+        intervals: ['6month', '1year']
+    # Periods excused because of a disaster
+    -
+        prefix: 'fm'
+        from_obj: 'semantic.force_majeure'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    excused_periods: '*'
+                metrics: ['count']
+        intervals: ['1year']
+    # First 1000 Days services received
+    -
+        prefix: 'f1kd'
+        from_obj: 'semantic.f1kd'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    services: '*'
+                metrics: ['count']
+        intervals: ['6month', '1year']
+    # SWDI assessments (tbl_swdi_score_yearly): score, level and components
+    -
+        prefix: 'swdi'
+        from_obj: 'semantic.swdi'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'mean'
+        aggregates:
+            -
+                quantity: 'swdi_score'
+                metrics: ['avg', 'min', 'max']
+            -
+                quantity: 'lowb'
+                metrics: ['min', 'max']
+            -
+                quantity: 'econ_suff'
+                metrics: ['avg']
+            -
+                quantity: 'soc_adeq'
+                metrics: ['avg']
+            -
+                quantity: 'per_capita_income'
+                metrics: ['avg']
+        intervals: ['2year', 'all']
+    # Client status history (tbl_hh_status_history)
+    -
+        prefix: 'status'
+        from_obj: 'semantic.status_events'
+        knowledge_date_column: 'knowledge_date'
+        categoricals_imputation:
+            all:
+                type: 'zero'
+        categoricals:
+            -   # 19 = grants on hold, 25 = suspended, 30 = L3 for validation, 1 = (re)activated
+                column: 'new_cs'
+                choices: [1, 19, 25, 30]
+                metrics: ['sum']
+            -
+                column: 'process_in'
+                choices: ['REACTIVATION']
+                metrics: ['sum']
+        intervals: ['6month', '1year', 'all']
+    # Case management (tbl_cms)
+    -
+        prefix: 'cms'
+        from_obj: 'semantic.cms_cases'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    cases: '*'
+                metrics: ['count']
+            -
+                quantity: 'home_visit'
+                metrics: ['sum']
+            -
+                quantity: 'priority'
+                metrics: ['max']
+        intervals: ['6month', '1year', 'all']
+    # Grievances (tbl_grievance)
+    -
+        prefix: 'grs'
+        from_obj: 'semantic.grievances'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    grievances: '*'
+                metrics: ['count']
+            -
+                quantity: 'unresolved'
+                metrics: ['sum']
+        intervals: ['6month', '1year']
+    # Household members by age on the as-of date (tbl_hh_roster + tbl_person)
+    -
+        prefix: 'members'
+        from_obj: 'semantic.members'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    under_6: "(('{collate_date}'::date - date_of_birth) < 6 * 365.25)::int"
+                metrics: ['sum']
+            -
+                quantity:
+                    age_6_to_17: "(('{collate_date}'::date - date_of_birth) between 6 * 365.25 and 18 * 365.25)::int"
+                metrics: ['sum']
+            -   # children who will age out of the program within a year
+                quantity:
+                    age_17: "(('{collate_date}'::date - date_of_birth) between 17 * 365.25 and 18 * 365.25)::int"
+                metrics: ['sum']
+            -
+                quantity: 'attending_school'
+                metrics: ['sum']
+        intervals: ['all']
+    # Household traits that are not protected attributes
+    -
+        prefix: 'hh'
+        from_obj: 'semantic.households'
+        knowledge_date_column: 'registration_date'
+        aggregates_imputation:
+            all:
+                type: 'mean'
+        aggregates:
+            -
+                quantity: 'household_size'
+                metrics: ['max']
+        categoricals_imputation:
+            all:
+                type: 'null_category'
+        categoricals:
+            -
+                column: 'urban_rural'
+                choices: ['urban', 'rural']
+                metrics: ['max']
+            -
+                column: 'gida'
+                choices: ['GIDA', 'non-GIDA']
+                metrics: ['max']
+            -
+                column: 'region'
+                choice_query: 'select distinct region from semantic.households'
+                metrics: ['max']
+        intervals: ['all']
+
+feature_group_definition:
+    prefix: ['payroll', 'claims', 'tenure', 'cvs', 'noncomp', 'fm', 'f1kd', 'swdi',
+             'status', 'cms', 'grs', 'members', 'hh']
+feature_group_strategies: ['all']
+
+# ---------------------------------------------------------------------------
+# Models: the same grid as version 1, with baselines rebuilt on the new tables.
+# ---------------------------------------------------------------------------
+grid_config:
+    # Baseline 1: rank by how many grants went unclaimed in the last 6 months
+    'triage.component.catwalk.baselines.rankers.PercentileRankOneFeature':
+        feature: ['claims_entity_id_6month_unclaimed_sum']
+        low_value_high_score: [false]
+    # Baseline 2: rank by fewest months paid in the last 6 months, then most unclaimed
+    'triage.component.catwalk.baselines.rankers.BaselineRankMultiFeature':
+        rules:
+            -
+                - {feature: 'payroll_entity_id_6month_months_paid_count', low_value_high_score: true}
+                - {feature: 'claims_entity_id_6month_unclaimed_sum', low_value_high_score: false}
+    'sklearn.tree.DecisionTreeClassifier':
+        max_depth: [3, 6]
+        min_samples_leaf: [50]
+    'triage.component.catwalk.estimators.classifiers.ScaledLogisticRegression':
+        penalty: ['l2']
+        C: [0.01, 1.0]
+    'sklearn.ensemble.RandomForestClassifier':
+        n_estimators: [300]
+        max_depth: [10]
+        min_samples_leaf: [20]
+        max_features: ['sqrt']
+        n_jobs: [-1]
+
+# ---------------------------------------------------------------------------
+# Scoring: if caseworkers can reach the top 10% (or top 500) households flagged,
+# how many of them actually drop out (precision) and what share of all dropouts
+# do we catch (recall)?
+# ---------------------------------------------------------------------------
+scoring:
+    testing_metric_groups:
+        -
+            metrics: [precision@, recall@]
+            thresholds:
+                percentiles: [5, 10, 20]
+                top_n: [500]
+        -
+            metrics: [roc_auc]
+    training_metric_groups:
+        -
+            metrics: [precision@]
+            thresholds:
+                percentiles: [10]
+
+# ---------------------------------------------------------------------------
+# Fairness: does the top 10% list over- or under-flag some groups?
+# In the real database these come from tbl_hh_roster, tbl_person and lib_psgc_barangay.
+# ---------------------------------------------------------------------------
+bias_audit_config:
+    from_obj_query: |
+        select entity_id, registration_date, sex_of_head, ip_status,
+               urban_rural, gida, household_size_group
+        from semantic.households
+    attribute_columns: ['sex_of_head', 'ip_status', 'urban_rural', 'gida', 'household_size_group']
+    knowledge_date_column: 'registration_date'
+    entity_id_column: 'entity_id'
+    ref_groups_method: 'predefined'
+    ref_groups:
+        'sex_of_head': 'M'
+        'ip_status': 'non-IP'
+        'urban_rural': 'rural'
+        'gida': 'non-GIDA'
+        'household_size_group': '5-6'
+    thresholds:
+        percentiles: [10]
+        top_n: [500]

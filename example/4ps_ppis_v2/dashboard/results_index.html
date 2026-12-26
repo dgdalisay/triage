@@ -1,0 +1,609 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.fp-wrap { display: flex; flex-direction: column; gap: var(--cds-gap-xl); }
+.fp-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+.fp-lede { margin: var(--cds-gap-xs) 0 0; color: var(--color-fg); max-width: 60em; }
+.fp-note { border: 1px solid var(--color-border-line); border-left: 3px solid var(--color-warn); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.fp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--cds-gap-md); }
+.fp-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.fp-card h2, .fp-card h3 { margin: 0 0 var(--cds-gap-xs); font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); }
+.fp-sub { margin: 0 0 var(--cds-gap-md); color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.fp-big { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.1; display: inline-block; min-width: 2ch; }
+.fp-tile-label { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin-top: var(--cds-gap-xs); }
+.fp-chart { position: relative; min-height: 260px; width: 100%; }
+.fp-chart svg { display: block; width: 100%; overflow: visible; }
+.fp-chart text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+.fp-chart .fp-lbl { fill: var(--color-fg); }
+.fp-chart .domain, .fp-chart .tick line { stroke: var(--cds-chart-axis); }
+.fp-chart .fp-grid line { stroke: var(--cds-chart-grid); }
+.fp-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); white-space: nowrap; z-index: 2; }
+.fp-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-md); margin-top: var(--cds-gap-sm); }
+.fp-legend button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: var(--cds-font-size-caption); color: var(--color-fg); }
+.fp-legend button:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.fp-legend button[aria-pressed="true"] { text-decoration: underline; }
+.fp-sw { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+.fp-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--cds-gap-md); }
+.fp-tablewrap { overflow-x: auto; }
+.fp-table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.fp-table th, .fp-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.fp-table th.num, .fp-table td.num { text-align: right; }
+.fp-table th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); }
+.fp-yes { color: var(--color-bad); font-weight: var(--cds-font-weight-medium); }
+.fp-err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+.fp-details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+.fp-details p, .fp-details li { color: var(--color-fg-muted); max-width: 60em; }
+</style>
+
+<div class="fp-wrap" data-read lang="en">
+  <header id="top">
+    <h1 class="fp-title">4Ps early warning: dropout and graduation models</h1>
+    <p class="fp-lede">If field staff follow up with the <b>10%</b> of active households the
+      <b data-draw="best_model" data-source="headline" data-field="best_model" data-row="0">—</b> ranks as riskiest, they reach
+      <b data-draw="recall_words" data-source="headline" data-field="recall_top10" data-row="0">—</b> of the households that go on to drop out within 6 months. A second model, <a href="#graduation">further down</a>, ranks households by how likely they are to graduate.</p>
+  </header>
+
+  <p class="fp-note" id="synthetic-note"><b>Sample 4Ps data.</b> The households, IDs and patterns are sample data generated to test the pipeline, not real 4Ps households, so these numbers show the model works as built. They don't predict how it will do on real 4Ps data. This is version 2: the tables follow the PPPP data dictionary, and dropout and graduation come from the client status history. Which statuses count as dropout is provisional until DSWD confirms it.</p>
+
+  <section class="fp-tiles" id="headline-tiles" aria-label="Headline results">
+    <div class="fp-card" id="tile-recall" data-embeddable>
+      <span class="fp-big dash-skeleton" data-draw="t_recall" data-source="headline" data-field="recall_top10" data-row="0">—</span>
+      <div class="fp-tile-label">of dropouts caught in the top 10% list (recall)</div>
+    </div>
+    <div class="fp-card" id="tile-precision" data-embeddable>
+      <span class="fp-big dash-skeleton" data-draw="t_precision" data-source="headline" data-field="precision_top10" data-row="0">—</span>
+      <div class="fp-tile-label">of households on that list actually drop out (precision)</div>
+    </div>
+    <div class="fp-card" id="tile-base" data-embeddable>
+      <span class="fp-big dash-skeleton" data-draw="t_base" data-source="headline" data-field="base_rate" data-row="0">—</span>
+      <div class="fp-tile-label">of all active households drop out in a 6-month window (base rate)</div>
+    </div>
+    <div class="fp-card" id="tile-lift" data-embeddable>
+      <span class="fp-big dash-skeleton" data-draw="t_lift" data-source="headline" data-field="lift_top10" data-row="0">—</span>
+      <div class="fp-tile-label">better than picking households at random</div>
+    </div>
+  </section>
+
+  <section class="fp-card" id="model-comparison" data-embeddable>
+    <h2>Which model ranks dropouts best?</h2>
+    <p class="fp-sub">Share of households in each model's top 10% that really dropped out, averaged over 10 test dates (Jul 2020 to Jan 2025). The dashed line is the base rate, what a random list would get.</p>
+    <div class="fp-chart" data-draw="bars_models" data-source="model_summary headline" style="min-height:300px"></div>
+  </section>
+
+  <div class="fp-two">
+    <section class="fp-card" id="over-time" data-embeddable>
+      <h2>Is it steady over time?</h2>
+      <p class="fp-sub">Precision in the top 10% on each test date. A model that holds up across dates is safer to trust.</p>
+      <div class="fp-chart" data-draw="lines_time" data-source="models_by_split"></div>
+      <div class="fp-legend" data-draw="legend_time"></div>
+    </section>
+    <section class="fp-card" id="reach-curve" data-embeddable>
+      <h2>How many households would staff need to reach?</h2>
+      <p class="fp-sub">Share of all dropouts caught as the follow-up list grows, on the latest test date (January 2025). The diagonal is a random list.</p>
+      <div class="fp-chart" data-draw="curve" data-source="recall_curve"></div>
+      <div class="fp-legend" data-draw="legend_curve"></div>
+    </section>
+  </div>
+
+  <section class="fp-card" id="features" data-embeddable>
+    <h2>What the random forest pays attention to</h2>
+    <p class="fp-sub">The 15 most important inputs, averaged over the 10 random forest models. How long a household takes to claim its grants leads, but that pattern was built into the sample data, so real data may rank inputs differently.</p>
+    <div class="fp-chart" data-draw="bars_features" data-source="features" style="min-height:420px"></div>
+    <div class="fp-legend" data-draw="legend_features"></div>
+  </section>
+
+  <section class="fp-card" id="fairness" data-embeddable>
+    <h2>Does it catch dropouts equally well across groups?</h2>
+    <p class="fp-sub">Recall in the random forest's top 10% for each group, compared with the reference group (marked ★). 1.0× means the same as the reference. These household traits are sample data too.</p>
+    <div class="fp-chart" data-draw="fair_chart" data-source="fairness" style="min-height:340px"></div>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="fairness" data-row-key="group">
+        <thead><tr>
+          <th data-field="attribute">Trait</th><th data-field="group">Group</th>
+          <th class="num" data-field="avg_households">Households</th>
+          <th class="num" data-field="dropout_rate">Dropout rate</th>
+          <th class="num" data-field="share_flagged">Share flagged</th>
+          <th class="num" data-field="recall">Recall</th>
+          <th class="num" data-field="recall_vs_reference">vs reference</th>
+        </tr></thead>
+        <tbody data-draw="fair_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="fp-card" id="risk-list" data-embeddable>
+    <h2>Sample follow-up list: top 25 households, January 2025</h2>
+    <p class="fp-sub">What field staff would get from the random forest. "Dropped out" is what happened in the next 6 months: <b data-draw="risk_hits" data-source="risk_hits">—</b> of these 25 dropped out. Household IDs are sample IDs, not real ones.</p>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="risk_list" data-row-key="rank">
+        <thead><tr>
+          <th class="num" data-field="rank">Rank</th><th data-field="hhid">Household ID</th><th data-field="region">Region</th>
+          <th class="num" data-field="risk_score">Risk score</th>
+          <th class="num" data-field="months_paid_6m">Months paid (of last 6)</th>
+          <th class="num" data-field="not_received_6m">Grants unclaimed (6 mo)</th>
+          <th class="num" data-field="highest_swdi_level">Highest SWDI level</th>
+          <th data-field="f1kd_eligible">F1KD eligible</th>
+          <th class="num" data-field="noncompliant_6m">Conditions missed (6 mo)</th>
+          <th data-field="dropped_out">Dropped out</th>
+        </tr></thead>
+        <tbody data-draw="risk_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="fp-card" id="all-models" data-embeddable>
+    <h2>All models at a glance</h2>
+    <p class="fp-sub">Averages over the 10 test dates. Top 5%, 10% and 20% are about 495, 990 and 1,980 households. AUC is overall ranking quality (0.5 is random, 1.0 is perfect).</p>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="model_summary" data-row-key="model">
+        <thead><tr>
+          <th data-field="model">Model</th><th data-field="kind">Kind</th>
+          <th class="num" data-field="precision_top5">Precision top 5%</th>
+          <th class="num" data-field="precision_top10">Precision top 10%</th>
+          <th class="num" data-field="precision_top20">Precision top 20%</th>
+          <th class="num" data-field="recall_top5">Recall top 5%</th>
+          <th class="num" data-field="recall_top10">Recall top 10%</th>
+          <th class="num" data-field="recall_top20">Recall top 20%</th>
+          <th class="num" data-field="auc">AUC</th>
+        </tr></thead>
+        <tbody data-draw="model_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="fp-card" id="cohort" data-embeddable>
+    <h2>Who was scored on each test date</h2>
+    <p class="fp-sub">Households scored are those with an active client status that got a grant in the 3 months before the date.</p>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="cohort" data-row-key="test_date">
+        <thead><tr>
+          <th data-field="test_date">Test date</th>
+          <th class="num" data-field="active_households">Active households</th>
+          <th class="num" data-field="dropouts_next_6m">Dropped out in next 6 months</th>
+          <th class="num" data-field="dropout_rate">Dropout rate</th>
+        </tr></thead>
+        <tbody data-draw="cohort_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="fp-card" id="graduation" data-embeddable>
+    <h2>Graduation model: who is likely to graduate in the next 6 months?</h2>
+    <p class="fp-sub">A second model, trained on the same households, inputs and test dates, that ranks households by how likely their status is to change to Graduated (status 3) within 6 months. Program staff can use it to plan exit validation and transition support.</p>
+    <div class="fp-tiles" aria-label="Graduation model headline results">
+      <div class="fp-card" id="g-tile-recall"><span class="fp-big dash-skeleton" data-draw="g_recall" data-source="grad_headline" data-field="recall_top10" data-row="0">—</span><div class="fp-tile-label">of graduates caught in the top 10% list (recall)</div></div>
+      <div class="fp-card" id="g-tile-precision"><span class="fp-big dash-skeleton" data-draw="g_precision" data-source="grad_headline" data-field="precision_top10" data-row="0">—</span><div class="fp-tile-label">of households on that list actually graduate (precision)</div></div>
+      <div class="fp-card" id="g-tile-base"><span class="fp-big dash-skeleton" data-draw="g_base" data-source="grad_headline" data-field="base_rate" data-row="0">—</span><div class="fp-tile-label">of households graduate in a 6-month window (base rate)</div></div>
+      <div class="fp-card" id="g-tile-lift"><span class="fp-big dash-skeleton" data-draw="g_lift" data-source="grad_headline" data-field="lift_top10" data-row="0">—</span><div class="fp-tile-label">better than picking households at random</div></div>
+    </div>
+  </section>
+
+  <div class="fp-two">
+    <section class="fp-card" id="grad-models" data-embeddable>
+      <h3>Which model ranks graduates best?</h3>
+      <p class="fp-sub">Share of each model's top 10% that really graduated, averaged over 10 test dates. The dashed line is a random list.</p>
+      <div class="fp-chart" data-draw="grad_bars" data-source="grad_model_summary grad_headline" style="min-height:300px"></div>
+    </section>
+    <section class="fp-card" id="grad-features" data-embeddable>
+      <h3>What the graduation model pays attention to</h3>
+      <p class="fp-sub">The 15 most important inputs of the graduation random forest.</p>
+      <div class="fp-chart" data-draw="grad_features_bars" data-source="grad_features" style="min-height:420px"></div>
+      <div class="fp-legend" data-draw="grad_legend_features"></div>
+    </section>
+  </div>
+
+  <section class="fp-card" id="grad-list" data-embeddable>
+    <h3>Sample graduation list: top 25 households, January 2025</h3>
+    <p class="fp-sub">"Graduated" is what happened in the next 6 months: <b data-draw="grad_hits" data-source="grad_hits">—</b> of these 25 graduated. Household IDs are sample IDs.</p>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="grad_list" data-row-key="rank">
+        <thead><tr>
+          <th class="num" data-field="rank">Rank</th><th data-field="hhid">Household ID</th><th data-field="region">Region</th>
+          <th class="num" data-field="grad_score">Graduation score</th>
+          <th class="num" data-field="highest_swdi_level">Highest SWDI level</th>
+          <th class="num" data-field="swdi_score_2y">SWDI score (2 yr avg)</th>
+          <th data-field="flagged_l3">Flagged Level 3 for validation</th>
+          <th class="num" data-field="years_in_program">Years in program</th>
+          <th data-field="graduated">Graduated</th>
+        </tr></thead>
+        <tbody data-draw="grad_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="fp-card" id="grad-all-models" data-embeddable>
+    <h3>Graduation models at a glance</h3>
+    <div class="fp-tablewrap">
+      <table class="fp-table" data-source="grad_model_summary" data-row-key="model">
+        <thead><tr>
+          <th data-field="model">Model</th><th data-field="kind">Kind</th>
+          <th class="num" data-field="precision_top5">Precision top 5%</th>
+          <th class="num" data-field="precision_top10">Precision top 10%</th>
+          <th class="num" data-field="precision_top20">Precision top 20%</th>
+          <th class="num" data-field="recall_top5">Recall top 5%</th>
+          <th class="num" data-field="recall_top10">Recall top 10%</th>
+          <th class="num" data-field="recall_top20">Recall top 20%</th>
+          <th class="num" data-field="auc">AUC</th>
+        </tr></thead>
+        <tbody data-draw="grad_model_rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details class="fp-details" id="how-to-read">
+    <summary>How to read this, and what's behind it</summary>
+    <ul>
+      <li><b>Precision</b>: of the households a model flags, the share that really drop out. Higher means fewer wasted visits.</li>
+      <li><b>Recall</b>: of all households that drop out, the share the list catches. Higher means fewer missed households.</li>
+      <li><b>Dropout</b>: within 6 months of the test date, the household's client status changes to one counted as dropout: delisted (by region, for non-compliance, misbehavior, disqualification, non-registration or aging inactive status), waived, moved out without notice, unlocated, or suspended. The grouping is provisional. In the sample data, 98% of labelled dropouts really dropped out within 3 months of the window.</li>
+      <li><b>Graduation</b>: within 6 months of the test date, the household's status changes to 3 (Graduated due to improved level of well-being).</li>
+      <li><b>Testing</b>: each model is trained only on the 2 years before a test date and scored on households it never saw, the way it would be used in practice.</li>
+      <li><b>Simple rules</b> are the baselines: for dropout, rank by most grants unclaimed or by fewest months paid; for graduation, rank by highest SWDI score, or by the Level 3 flag and then years enrolled. A model is only worth using if it beats them.</li>
+      <li>Results come from the Triage experiment in <code>example/4ps_ppis_v2</code> of the dgdalisay/triage repository.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+(function () {
+  const pct = (v, d = 0) => (v == null || isNaN(v)) ? '—' : (v * 100).toFixed(d) + '%';
+  window.fpPct = pct;
+  window.fpRows = (id) => { const r = dash.data(id); return r.status === 'ok' && Array.isArray(r.data) ? r.data : null; };
+  window.fpStatus = (id) => dash.data(id).status;
+  window.fpUnskel = (el, id) => { if (dash.data(id).status !== 'loading') el.classList.remove('dash-skeleton'); };
+  window.fpFail = (el, id) => {
+    const s = dash.data(id).status;
+    el.replaceChildren();
+    if (s === 'error') { const p = document.createElement('p'); p.className = 'fp-err'; p.textContent = 'This part could not load.'; el.append(p); }
+    else el.textContent = '—';
+  };
+  window.fpNum = d3.format(',');
+  // Palette: models keep one color each everywhere
+  window.fpModelColor = (name) => {
+    const order = ['Random forest', 'Logistic regression', 'Logistic regression (strong smoothing)', 'Decision tree (deeper)', 'Decision tree (simple)', 'Rule: fewest months paid', 'Rule: most grants unclaimed', 'Rule: highest SWDI score', 'Rule: flagged Level 3, then longest enrolled'];
+    const i = order.indexOf(name);
+    if (name && name.startsWith('Rule')) return 'var(--cds-chart-muted)';
+    return dash.colors[Math.max(0, i) % dash.colors.length];
+  };
+  window.fpTip = (box) => {
+    let t = box.querySelector('.fp-tip');
+    if (!t) { t = document.createElement('div'); t.className = 'fp-tip'; t.hidden = true; box.append(t); }
+    return {
+      show(ev, lines) {
+        t.replaceChildren(...lines.map((l, i) => { const d = document.createElement('div'); d.textContent = l; if (i === 0) d.style.fontWeight = 'var(--cds-font-weight-medium)'; return d; }));
+        t.hidden = false;
+        const r = box.getBoundingClientRect();
+        let x = ev.clientX - r.left + 12, y = ev.clientY - r.top + 12;
+        if (x + t.offsetWidth > r.width) x = Math.max(0, ev.clientX - r.left - t.offsetWidth - 12);
+        t.style.left = x + 'px'; t.style.top = y + 'px';
+      },
+      hide() { t.hidden = true; }
+    };
+  };
+})();
+</script>
+
+<script>
+dash.calc('risk_hits', {
+  title: 'Top 25 that dropped out',
+  description: 'How many of the 25 households on the sample list dropped out in the next 6 months.',
+  inputs: ['risk_list'],
+  fn: (risk_list) => risk_list.filter((r) => r.dropped_out === 'Yes').length
+});
+
+const headTile = (name, field, fmt) => dash.draw(name, (el) => {
+  const rows = fpRows('headline');
+  fpUnskel(el, 'headline');
+  el.textContent = rows && rows[0] ? fmt(rows[0][field], rows[0]) : '—';
+});
+headTile('best_model', 'best_model', (v) => (v || '').toLowerCase());
+headTile('recall_words', 'recall_top10', (v) => fpPct(v));
+headTile('t_recall', 'recall_top10', (v) => fpPct(v));
+headTile('t_precision', 'precision_top10', (v) => fpPct(v));
+headTile('t_base', 'base_rate', (v) => fpPct(v, 1));
+headTile('t_lift', 'lift_top10', (v) => v == null ? '—' : d3.format('.1f')(v) + '×');
+
+dash.draw('risk_hits', (el) => {
+  const r = dash.data('risk_hits');
+  el.textContent = r.status === 'ok' && r.data != null ? String(r.data) : '—';
+});
+</script>
+
+<script>
+// Model comparison: horizontal bars
+window.fpModelBars = (el, rowsId, headId) => {
+  const rows = fpRows(rowsId), head = fpRows(headId);
+  if (!rows) return fpFail(el, rowsId);
+  el.replaceChildren();
+  const data = rows.slice().sort((a, b) => b.precision_top10 - a.precision_top10);
+  const W = el.clientWidth || 600, rowH = 34;
+  const svg = d3.select(el).append('svg').attr('role', 'img')
+    .attr('aria-label', 'Bar chart of precision in the top 10% for each model');
+  const labels = svg.append('g');
+  labels.selectAll('text').data(data).join('text').attr('class', 'fp-lbl').text((d) => d.model);
+  const lw = Math.min(W * 0.45, d3.max(labels.selectAll('text').nodes(), (n) => n.getComputedTextLength()) || 200);
+  labels.remove();
+  const m = { t: 8, r: 48, b: 28, l: lw + 12 };
+  const H = m.t + m.b + rowH * data.length;
+  svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+  const xMax = Math.max(0.12, d3.max(data, (d) => d.precision_top10) * 1.1);
+  const x = d3.scaleLinear().domain([0, xMax]).range([m.l, W - m.r]);
+  const y = d3.scaleBand().domain(data.map((d) => d.model)).range([m.t, H - m.b]).padding(0.28);
+  svg.append('g').attr('class', 'fp-grid').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 90))).tickFormat(d3.format('.0%')).tickSize(-(H - m.t - m.b)))
+    .call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0))
+    .call((g) => g.select('.domain').remove()).selectAll('text').attr('class', 'fp-lbl');
+  const tip = fpTip(el);
+  svg.append('g').selectAll('rect').data(data).join('rect')
+    .attr('x', x(0)).attr('y', (d) => y(d.model)).attr('height', y.bandwidth())
+    .attr('width', (d) => x(d.precision_top10) - x(0)).attr('rx', 3)
+    .style('fill', (d) => fpModelColor(d.model))
+    .on('pointermove', (ev, d) => tip.show(ev, [d.model, `Precision top 10%: ${fpPct(d.precision_top10, 1)}`, `Recall top 10%: ${fpPct(d.recall_top10, 1)}`, `AUC: ${d3.format('.3f')(d.auc)}`]))
+    .on('pointerleave', () => tip.hide());
+  svg.append('g').selectAll('text').data(data).join('text')
+    .attr('x', (d) => x(d.precision_top10) + 6).attr('y', (d) => y(d.model) + y.bandwidth() / 2).attr('dy', '0.35em')
+    .attr('class', 'fp-lbl').text((d) => fpPct(d.precision_top10, 1));
+  if (head && head[0]) {
+    const bx = x(head[0].base_rate);
+    svg.append('line').attr('x1', bx).attr('x2', bx).attr('y1', m.t).attr('y2', H - m.b)
+      .style('stroke', 'var(--cds-chart-reference)').attr('stroke-dasharray', '4 3');
+    svg.append('text').attr('x', bx + 4).attr('y', m.t + 2).attr('dy', '0.7em').text('random list ' + fpPct(head[0].base_rate, 1));
+  }
+};
+dash.draw('bars_models', (el) => fpModelBars(el, 'model_summary', 'headline'));
+dash.draw('grad_bars', (el) => fpModelBars(el, 'grad_model_summary', 'grad_headline'));
+</script>
+
+<script>
+// Shared line chart with legend highlighting
+window.fpLineState = window.fpLineState || { time: { picked: new Set(), hover: null }, curve: { picked: new Set(), hover: null } };
+window.fpApplyHighlight = (key, el) => {
+  const st = fpLineState[key];
+  const active = st.hover ? new Set([...st.picked, st.hover]) : st.picked;
+  document.querySelectorAll(`[data-fp-line="${key}"] path.fp-line`).forEach((p) => {
+    const on = active.size === 0 || active.has(p.dataset.name);
+    p.style.opacity = on ? 1 : 0.2; p.style.strokeWidth = active.size && on ? 3 : 2;
+  });
+};
+window.fpLegend = (key, el, names) => {
+  const st = fpLineState[key];
+  el.replaceChildren(...names.map((n) => {
+    const b = document.createElement('button'); b.type = 'button';
+    const sw = document.createElement('span'); sw.className = 'fp-sw'; sw.style.background = fpModelColor(n);
+    if (n.startsWith('Rule')) sw.style.background = 'repeating-linear-gradient(90deg, var(--cds-chart-muted) 0 3px, transparent 3px 5px)';
+    b.append(sw, document.createTextNode(n));
+    b.setAttribute('aria-pressed', st.picked.has(n) ? 'true' : 'false');
+    b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { st.hover = n; fpApplyHighlight(key); } });
+    b.addEventListener('pointerleave', () => { st.hover = null; fpApplyHighlight(key); });
+    b.addEventListener('focus', () => { if (b.matches(':focus-visible')) { st.hover = n; fpApplyHighlight(key); } });
+    b.addEventListener('blur', () => { st.hover = null; fpApplyHighlight(key); });
+    b.addEventListener('click', () => {
+      st.picked.has(n) ? st.picked.delete(n) : st.picked.add(n);
+      b.setAttribute('aria-pressed', st.picked.has(n) ? 'true' : 'false'); fpApplyHighlight(key);
+    });
+    return b;
+  }));
+};
+window.fpLineChart = (el, key, rows, opt) => {
+  el.replaceChildren();
+  el.setAttribute('data-fp-line', key);
+  const W = el.clientWidth || 500, H = 260, m = { t: 10, r: 14, b: 30, l: 44 };
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H)
+    .attr('role', 'img').attr('aria-label', opt.aria);
+  const x = opt.x.range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain(opt.yDomain).nice().range([H - m.b, m.t]);
+  svg.append('g').attr('class', 'fp-grid').attr('transform', `translate(${m.l},0)`)
+    .call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')).tickSize(-(W - m.l - m.r)))
+    .call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 80))).tickFormat(opt.xFmt));
+  if (opt.ref) opt.ref(svg, x, y);
+  const groups = d3.group(rows, (d) => d.model);
+  const line = d3.line().x((d) => x(opt.xv(d))).y((d) => y(opt.yv(d)));
+  svg.append('g').selectAll('path').data([...groups]).join('path').attr('class', 'fp-line')
+    .attr('data-name', (d) => d[0]).attr('fill', 'none').style('stroke', (d) => fpModelColor(d[0]))
+    .attr('stroke-width', 2).attr('stroke-dasharray', (d) => d[0].startsWith('Rule') ? '4 3' : null)
+    .attr('d', (d) => line(d[1]));
+  const tip = fpTip(el);
+  const xs = [...new Set(rows.map(opt.xv))].sort((a, b) => a - b);
+  const guide = svg.append('line').attr('y1', m.t).attr('y2', H - m.b).style('stroke', 'var(--cds-chart-reference)').attr('hidden', true);
+  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b)
+    .attr('fill', 'transparent')
+    .on('pointermove', (ev) => {
+      const px = d3.pointer(ev)[0], xv = x.invert(px);
+      const near = xs.reduce((a, b) => Math.abs(b - xv) < Math.abs(a - xv) ? b : a);
+      guide.attr('x1', x(near)).attr('x2', x(near)).attr('hidden', null);
+      const at = rows.filter((d) => +opt.xv(d) === +near).sort((a, b) => opt.yv(b) - opt.yv(a));
+      tip.show(ev, [opt.xFmt(near), ...at.map((d) => `${d.model}: ${fpPct(opt.yv(d), 1)}`)]);
+    })
+    .on('pointerleave', () => { tip.hide(); guide.attr('hidden', true); });
+  fpApplyHighlight(key);
+};
+const ORDER = ['Random forest', 'Logistic regression', 'Logistic regression (strong smoothing)', 'Decision tree (deeper)', 'Decision tree (simple)', 'Rule: fewest months paid', 'Rule: most grants unclaimed', 'Rule: highest SWDI score', 'Rule: flagged Level 3, then longest enrolled'];
+
+dash.draw('lines_time', (el) => {
+  const rows = fpRows('models_by_split');
+  if (!rows) return fpFail(el, 'models_by_split');
+  const data = rows.map((d) => ({ ...d, _d: new Date(d.test_date + 'T00:00:00Z') }));
+  fpLineChart(el, 'time', data, {
+    aria: 'Line chart of precision in the top 10% on each test date, one line per model',
+    x: d3.scaleUtc().domain(d3.extent(data, (d) => d._d)), xv: (d) => d._d, yv: (d) => d.precision_top10,
+    xFmt: d3.utcFormat('%b %Y'), yDomain: [0, d3.max(data, (d) => d.precision_top10)]
+  });
+});
+dash.draw('legend_time', (el) => {
+  const rows = fpRows('models_by_split');
+  if (!rows) { el.replaceChildren(); return; }
+  const names = ORDER.filter((n) => rows.some((r) => r.model === n));
+  fpLegend('time', el, names);
+});
+
+dash.draw('curve', (el) => {
+  const rows = fpRows('recall_curve');
+  if (!rows) return fpFail(el, 'recall_curve');
+  fpLineChart(el, 'curve', rows, {
+    aria: 'Line chart of the share of dropouts caught as the follow-up list grows from 1% to 50% of households',
+    x: d3.scaleLinear().domain([0, 50]), xv: (d) => d.top_pct, yv: (d) => d.recall,
+    xFmt: (v) => `top ${v}%`, yDomain: [0, 1],
+    ref: (svg, x, y) => svg.append('line').attr('x1', x(0)).attr('y1', y(0)).attr('x2', x(50)).attr('y2', y(0.5))
+      .style('stroke', 'var(--cds-chart-reference)').attr('stroke-dasharray', '4 3')
+  });
+});
+dash.draw('legend_curve', (el) => {
+  const rows = fpRows('recall_curve');
+  if (!rows) { el.replaceChildren(); return; }
+  fpLegend('curve', el, ORDER.filter((n) => rows.some((r) => r.model === n)));
+});
+</script>
+
+<script>
+// Feature importance
+const SRC_COLORS = { 'Payroll claims': 0, 'Payroll': 1, 'Compliance (CVS)': 2, 'F1KD services (CVS)': 2, 'Client status history': 3, 'SWDI': 4, 'Household': 5, 'Household roster': 5, 'Case management': 6, 'Grievances': 6 };
+const srcColor = (s) => dash.colors[(SRC_COLORS[s] ?? 4) % dash.colors.length];
+window.fpFeatureBars = (el, id) => {
+  const rows = fpRows(id);
+  if (!rows) return fpFail(el, id);
+  el.replaceChildren();
+  const data = rows.slice().sort((a, b) => a.rank - b.rank);
+  const W = el.clientWidth || 600, rowH = 26;
+  const svg = d3.select(el).append('svg').attr('role', 'img').attr('aria-label', 'Bar chart of the 15 most important model inputs');
+  const probe = svg.append('g'); probe.selectAll('text').data(data).join('text').attr('class', 'fp-lbl').text((d) => d.plain_name);
+  const lw = Math.min(W * 0.55, d3.max(probe.selectAll('text').nodes(), (n) => n.getComputedTextLength()) || 220); probe.remove();
+  const m = { t: 4, r: 44, b: 26, l: lw + 12 }, H = m.t + m.b + rowH * data.length;
+  svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+  const x = d3.scaleLinear().domain([0, d3.max(data, (d) => d.importance) * 1.1]).range([m.l, W - m.r]);
+  const y = d3.scaleBand().domain(data.map((d) => d.plain_name)).range([m.t, H - m.b]).padding(0.25);
+  svg.append('g').attr('class', 'fp-grid').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 90))).tickFormat(d3.format('.3~f')).tickSize(-(H - m.t - m.b)))
+    .call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0))
+    .call((g) => g.select('.domain').remove()).selectAll('text').attr('class', 'fp-lbl');
+  const tip = fpTip(el);
+  svg.append('g').selectAll('rect').data(data).join('rect').attr('x', x(0)).attr('y', (d) => y(d.plain_name))
+    .attr('height', y.bandwidth()).attr('width', (d) => x(d.importance) - x(0)).attr('rx', 3)
+    .style('fill', (d) => srcColor(d.data_source))
+    .on('pointermove', (ev, d) => tip.show(ev, [d.plain_name, `From: ${d.data_source}`, `Importance: ${d3.format('.3f')(d.importance)}`, `Triage name: ${d.feature}`]))
+    .on('pointerleave', () => tip.hide());
+  svg.append('g').selectAll('text').data(data).join('text').attr('x', (d) => x(d.importance) + 5)
+    .attr('y', (d) => y(d.plain_name) + y.bandwidth() / 2).attr('dy', '0.35em').text((d) => d3.format('.3f')(d.importance));
+};
+dash.draw('bars_features', (el) => fpFeatureBars(el, 'features'));
+dash.draw('grad_features_bars', (el) => fpFeatureBars(el, 'grad_features'));
+window.fpFeatureLegend = (el, id) => {
+  const rows = fpRows(id);
+  if (!rows) { el.replaceChildren(); return; }
+  const srcs = [...new Set(rows.map((r) => r.data_source))];
+  el.replaceChildren(...srcs.map((s) => {
+    const sp = document.createElement('span'); sp.style.display = 'inline-flex'; sp.style.alignItems = 'center'; sp.style.gap = '6px';
+    sp.style.fontSize = 'var(--cds-font-size-caption)';
+    const sw = document.createElement('span'); sw.className = 'fp-sw'; sw.style.height = '10px'; sw.style.background = srcColor(s);
+    sp.append(sw, document.createTextNode(s)); return sp;
+  }));
+};
+dash.draw('legend_features', (el) => fpFeatureLegend(el, 'features'));
+dash.draw('grad_legend_features', (el) => fpFeatureLegend(el, 'grad_features'));
+</script>
+
+<script>
+// Fairness: recall ratio vs reference, grouped by attribute
+dash.draw('fair_chart', (el) => {
+  const rows = fpRows('fairness');
+  if (!rows) return fpFail(el, 'fairness');
+  el.replaceChildren();
+  const attrs = [...new Set(rows.map((r) => r.attribute))];
+  const data = attrs.flatMap((a) => rows.filter((r) => r.attribute === a));
+  const W = el.clientWidth || 600, rowH = 26, gapH = 18;
+  const svg = d3.select(el).append('svg').attr('role', 'img')
+    .attr('aria-label', 'Chart of each group recall relative to its reference group, where 1.0 means equal');
+  const label = (d) => (d.is_reference ? '★ ' : '') + d.group;
+  const probe = svg.append('g'); probe.selectAll('text').data(data).join('text').attr('class', 'fp-lbl').text(label);
+  const lw = Math.min(W * 0.4, d3.max(probe.selectAll('text').nodes(), (n) => n.getComputedTextLength()) || 120); probe.remove();
+  const m = { t: 6, r: 50, b: 28, l: lw + 14 };
+  let yy = m.t; const pos = new Map(), heads = [];
+  attrs.forEach((a) => { heads.push([a, yy]); yy += gapH; rows.filter((r) => r.attribute === a).forEach((r) => { pos.set(r, yy); yy += rowH; }); });
+  const H = yy + m.b;
+  svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+  const lo = Math.min(0.7, d3.min(data, (d) => d.recall_vs_reference) - 0.05), hi = Math.max(1.3, d3.max(data, (d) => d.recall_vs_reference) + 0.05);
+  const x = d3.scaleLinear().domain([lo, hi]).range([m.l, W - m.r]);
+  svg.append('g').attr('class', 'fp-grid').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 80))).tickFormat((v) => d3.format('.2~f')(v) + '×').tickSize(-(H - m.t - m.b)))
+    .call((g) => g.select('.domain').remove());
+  svg.append('line').attr('x1', x(1)).attr('x2', x(1)).attr('y1', m.t).attr('y2', H - m.b).style('stroke', 'var(--cds-chart-reference)');
+  svg.append('g').selectAll('text').data(heads).join('text').attr('x', 0).attr('y', (d) => d[1] + 12)
+    .attr('class', 'fp-lbl').style('font-weight', 'var(--cds-font-weight-medium)').text((d) => d[0]);
+  const tip = fpTip(el);
+  const g = svg.append('g').selectAll('g').data(data).join('g').attr('transform', (d) => `translate(0,${pos.get(d) + rowH / 2})`);
+  g.append('text').attr('x', 12).attr('dy', '0.35em').attr('class', 'fp-lbl').text(label);
+  g.append('line').attr('x1', x(1)).attr('x2', (d) => x(d.recall_vs_reference)).style('stroke', dash.colors[0]).attr('stroke-width', 3);
+  g.append('circle').attr('cx', (d) => x(d.recall_vs_reference)).attr('r', 6).style('fill', dash.colors[0])
+    .on('pointermove', (ev, d) => tip.show(ev, [`${d.attribute}: ${d.group}`, `Recall: ${fpPct(d.recall, 1)}`, `vs reference: ${d3.format('.2f')(d.recall_vs_reference)}×`, `Dropout rate: ${fpPct(d.dropout_rate, 1)}`, `Share flagged: ${fpPct(d.share_flagged, 1)}`]))
+    .on('pointerleave', () => tip.hide());
+  g.append('text').attr('x', (d) => x(d.recall_vs_reference) + (d.recall_vs_reference >= 1 ? 10 : -10))
+    .attr('text-anchor', (d) => d.recall_vs_reference >= 1 ? 'start' : 'end').attr('dy', '0.35em')
+    .text((d) => d3.format('.2f')(d.recall_vs_reference) + '×');
+});
+</script>
+
+<script>
+// Tables
+const fillTable = (tbody, rows, cols, key) => {
+  tbody.replaceChildren(...rows.map((r) => {
+    const tr = document.createElement('tr');
+    if (key) tr.dataset.key = encodeURIComponent(String(r[key]));
+    cols.forEach(([k, fmt, num, cls]) => {
+      const td = document.createElement('td'); td.textContent = fmt ? fmt(r[k], r) : (r[k] ?? '');
+      if (num) td.className = 'num'; if (cls && cls(r)) td.classList.add(cls(r));
+      tr.append(td);
+    });
+    return tr;
+  }));
+};
+const tableDraw = (name, id, cols, sort, key) => dash.draw(name, (tb) => {
+  const rows = fpRows(id);
+  if (!rows) {
+    tb.replaceChildren();
+    if (fpStatus(id) === 'error') { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = cols.length; td.className = 'fp-err'; td.textContent = 'This table could not load.'; tr.append(td); tb.append(tr); }
+    return;
+  }
+  fillTable(tb, sort ? rows.slice().sort(sort) : rows, cols, key);
+});
+const p1 = (v) => fpPct(v, 1);
+tableDraw('fair_rows', 'fairness', [['attribute'], ['group', (v, r) => (r.is_reference ? '★ ' : '') + v], ['avg_households', fpNum, true],
+  ['dropout_rate', p1, true], ['share_flagged', p1, true], ['recall', p1, true], ['recall_vs_reference', (v) => d3.format('.2f')(v) + '×', true]], null, 'group');
+tableDraw('risk_rows', 'risk_list', [['rank', null, true], ['hhid'], ['region'], ['risk_score', (v) => d3.format('.3f')(v), true],
+  ['months_paid_6m', null, true], ['not_received_6m', null, true], ['highest_swdi_level', (v) => 'Level ' + v, true],
+  ['f1kd_eligible'], ['noncompliant_6m', null, true], ['dropped_out', null, false, (r) => r.dropped_out === 'Yes' ? 'fp-yes' : null]],
+  (a, b) => a.rank - b.rank);
+tableDraw('model_rows', 'model_summary', [['model'], ['kind'], ['precision_top5', p1, true], ['precision_top10', p1, true], ['precision_top20', p1, true],
+  ['recall_top5', p1, true], ['recall_top10', p1, true], ['recall_top20', p1, true], ['auc', (v) => d3.format('.3f')(v), true]],
+  (a, b) => b.precision_top10 - a.precision_top10);
+tableDraw('cohort_rows', 'cohort', [['test_date', (v) => d3.utcFormat('%b %Y')(new Date(v + 'T00:00:00Z'))], ['active_households', fpNum, true],
+  ['dropouts_next_6m', fpNum, true], ['dropout_rate', p1, true]], null, 'test_date');
+dash.calc('grad_hits', {
+  title: 'Top 25 that graduated',
+  description: 'How many of the 25 households on the sample graduation list graduated in the next 6 months.',
+  inputs: ['grad_list'],
+  fn: (grad_list) => grad_list.filter((r) => r.graduated === 'Yes').length
+});
+const gTile = (name, field, fmt) => dash.draw(name, (el) => {
+  const rows = fpRows('grad_headline');
+  fpUnskel(el, 'grad_headline');
+  el.textContent = rows && rows[0] ? fmt(rows[0][field]) : '—';
+});
+gTile('g_recall', 'recall_top10', (v) => fpPct(v));
+gTile('g_precision', 'precision_top10', (v) => fpPct(v));
+gTile('g_base', 'base_rate', (v) => fpPct(v, 1));
+gTile('g_lift', 'lift_top10', (v) => v == null ? '—' : d3.format('.1f')(v) + '×');
+dash.draw('grad_hits', (el) => {
+  const r = dash.data('grad_hits');
+  el.textContent = r.status === 'ok' && r.data != null ? String(r.data) : '—';
+});
+tableDraw('grad_rows', 'grad_list', [['rank', null, true], ['hhid'], ['region'], ['grad_score', (v) => d3.format('.3f')(v), true],
+  ['highest_swdi_level', (v) => 'Level ' + v, true], ['swdi_score_2y', (v) => d3.format('.2f')(v), true], ['flagged_l3'],
+  ['years_in_program', (v) => d3.format('.1f')(v), true], ['graduated', null, false, (r) => r.graduated === 'Yes' ? 'fp-yes' : null]],
+  (a, b) => a.rank - b.rank);
+tableDraw('grad_model_rows', 'grad_model_summary', [['model'], ['kind'], ['precision_top5', p1, true], ['precision_top10', p1, true], ['precision_top20', p1, true],
+  ['recall_top5', p1, true], ['recall_top10', p1, true], ['recall_top20', p1, true], ['auc', (v) => d3.format('.3f')(v), true]],
+  (a, b) => b.precision_top10 - a.precision_top10);
+</script>

@@ -1,0 +1,217 @@
+# First Triage experiment for 4Ps: predict which active households will drop out
+# in the next 6 months. See README.md for a plain-language walk-through.
+config_version: 'v8'
+model_comment: '4ps-synthetic-dropout-v1'
+random_seed: 2026
+
+# ---------------------------------------------------------------------------
+# Time. Synthetic data covers Jan 2019 to Dec 2025. A dropout is only confirmed
+# after 3 months with no grant, so labels must end 3 months before the data does.
+# ---------------------------------------------------------------------------
+temporal_config:
+    feature_start_time: '2019-01-01'   # earliest data used for features
+    feature_end_time: '2025-10-01'     # latest data used for features
+    label_start_time: '2020-01-01'     # first as-of date we predict for (leaves 1 year of history)
+    label_end_time: '2025-10-01'       # labels must be confirmable by Dec 2025
+    model_update_frequency: '6month'   # retrain every 6 months (one train/test split each)
+    training_as_of_date_frequencies: ['3month']  # in training, look at households every 3 months
+    test_as_of_date_frequencies: ['3month']
+    max_training_histories: ['2year']  # each model learns from the 2 years before its split
+    test_durations: ['0day']           # test on one as-of date right after training ends
+    training_label_timespans: ['6month']  # outcome window: dropout within the next 6 months
+    test_label_timespans: ['6month']
+
+cohort_config:
+    filepath: 'cohort.sql'
+    name: 'active_households'
+
+label_config:
+    filepath: 'label.sql'
+    name: 'dropout_6m'
+
+# ---------------------------------------------------------------------------
+# Features: summaries of each household's recent history, computed as of each date.
+# ---------------------------------------------------------------------------
+feature_aggregations:
+    # DM2 monthly grants
+    -
+        prefix: 'grants'
+        from_obj: 'semantic.grants'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -   # months with a grant (gaps show up as a lower count)
+                quantity:
+                    months_paid: '*'
+                metrics: ['count']
+            -   # grants that were issued but not received
+                quantity: 'not_received'
+                metrics: ['sum', 'avg']
+            -
+                quantity: 'amount'
+                metrics: ['avg', 'sum']
+            -   # education grant shrinks when children miss school conditions
+                quantity: 'educ_amount'
+                metrics: ['avg']
+            -   # has an F1KD grant, i.e. is expected to show up in the F1KD feed
+                quantity: 'f1kd_eligible'
+                metrics: ['max']
+        intervals: ['3month', '6month', '1year', '2year']
+    -
+        prefix: 'tenure'
+        from_obj: 'semantic.grants'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -   # months since the first and latest grant we can see
+                quantity:
+                    months_since_grant: "('{collate_date}'::date - month_date) / 30.4"
+                metrics: ['max', 'min']
+        intervals: ['all']
+    # DM3 F1KD compliance (only complied services are in the feed)
+    -
+        prefix: 'f1kd'
+        from_obj: 'semantic.compliance'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'zero'
+        aggregates:
+            -
+                quantity:
+                    services_complied: '*'
+                metrics: ['count']
+        categoricals_imputation:
+            all:
+                type: 'zero'
+        categoricals:
+            -
+                column: 'service_code'
+                choices: ['1a', '2a', '2b', '2c']
+                metrics: ['sum']
+        intervals: ['6month', '1year']
+    # DM4 SWDI level of wellbeing
+    -
+        prefix: 'swdi'
+        from_obj: 'semantic.wellbeing'
+        knowledge_date_column: 'knowledge_date'
+        aggregates_imputation:
+            all:
+                type: 'mean'
+        aggregates:
+            -
+                quantity: 'lowb'
+                metrics: ['max', 'min', 'avg']
+        categoricals_imputation:
+            all:
+                type: 'null_category'
+        categoricals:
+            -
+                column: 'lowb'
+                choices: [1, 2, 3]
+                metrics: ['max']
+        intervals: ['2year', 'all']
+    # Household traits that are not protected attributes
+    -
+        prefix: 'hh'
+        from_obj: 'semantic.households'
+        knowledge_date_column: 'enrollment_date'
+        aggregates_imputation:
+            all:
+                type: 'mean'
+        aggregates:
+            -
+                quantity: 'household_size'
+                metrics: ['max']
+        categoricals_imputation:
+            all:
+                type: 'null_category'
+        categoricals:
+            -
+                column: 'urban_rural'
+                choices: ['urban', 'rural']
+                metrics: ['max']
+            -
+                column: 'region'
+                choice_query: 'select distinct region from semantic.households'
+                metrics: ['max']
+        intervals: ['all']
+
+feature_group_definition:
+    prefix: ['grants', 'tenure', 'f1kd', 'swdi', 'hh']
+# 'all' = one model set using every feature group.
+# Add 'leave-one-out' later to see how much each data source adds.
+feature_group_strategies: ['all']
+
+# ---------------------------------------------------------------------------
+# Models: two simple baselines and three real models, kept small on purpose.
+# ---------------------------------------------------------------------------
+grid_config:
+    # Baseline 1: rank by how many grants were not received in the last 6 months
+    'triage.component.catwalk.baselines.rankers.PercentileRankOneFeature':
+        feature: ['grants_entity_id_6month_not_received_sum']
+        low_value_high_score: [false]
+    # Baseline 2: rank by fewest months paid in the last 6 months, then most not received
+    'triage.component.catwalk.baselines.rankers.BaselineRankMultiFeature':
+        rules:
+            -
+                - {feature: 'grants_entity_id_6month_months_paid_count', low_value_high_score: true}
+                - {feature: 'grants_entity_id_6month_not_received_sum', low_value_high_score: false}
+    'sklearn.tree.DecisionTreeClassifier':
+        max_depth: [3, 6]
+        min_samples_leaf: [50]
+    'triage.component.catwalk.estimators.classifiers.ScaledLogisticRegression':
+        penalty: ['l2']
+        C: [0.01, 1.0]
+    'sklearn.ensemble.RandomForestClassifier':
+        n_estimators: [300]
+        max_depth: [10]
+        min_samples_leaf: [20]
+        max_features: ['sqrt']
+        n_jobs: [-1]
+
+# ---------------------------------------------------------------------------
+# Scoring: if caseworkers can reach the top 10% (or top 500) households flagged,
+# how many of them actually drop out (precision) and what share of all dropouts
+# do we catch (recall)?
+# ---------------------------------------------------------------------------
+scoring:
+    testing_metric_groups:
+        -
+            metrics: [precision@, recall@]
+            thresholds:
+                percentiles: [5, 10, 20]
+                top_n: [500]
+        -
+            metrics: [roc_auc]
+    training_metric_groups:
+        -
+            metrics: [precision@]
+            thresholds:
+                percentiles: [10]
+
+# ---------------------------------------------------------------------------
+# Fairness: does the top 10% list over- or under-flag some groups?
+# These traits are SYNTHETIC; the real warehouse does not have them yet.
+# ---------------------------------------------------------------------------
+bias_audit_config:
+    from_obj_query: |
+        select entity_id, enrollment_date, sex_of_head, ip_status,
+               urban_rural, household_size_group
+        from semantic.households
+    attribute_columns: ['sex_of_head', 'ip_status', 'urban_rural', 'household_size_group']
+    knowledge_date_column: 'enrollment_date'
+    entity_id_column: 'entity_id'
+    ref_groups_method: 'predefined'
+    ref_groups:
+        'sex_of_head': 'M'
+        'ip_status': 'non-IP'
+        'urban_rural': 'rural'
+        'household_size_group': '5-6'
+    thresholds:
+        percentiles: [10]
+        top_n: [500]
