@@ -1,0 +1,33 @@
+client_status_id,status_group,in_cohort,note
+1,active,1,Active
+19,active,1,Grants temporarily on hold
+28,active,1,Purple tagged
+2,dropout,0,Delisted by region
+5,dropout,0,GRS delisted due to misbehavior
+7,dropout,0,Delisted due to non-compliance
+8,dropout,0,Waived
+10,dropout,0,GRS delisted due to disqualification
+12,dropout,0,Moved out of the area without notice
+18,dropout,0,Delisted due to non-registration
+22,dropout,0,Unlocated households
+24,dropout,0,GRS suspended grants due to misbehavior
+25,dropout,0,Suspended due to non-compliance
+29,dropout,0,Delisted due to aging inactive status
+3,exit_not_dropout,0,Graduated due to improved level of well-being
+14,exit_not_dropout,0,No eligible (0-18) for CVS monitoring
+15,exit_not_dropout,0,No eligible member for CVS monitoring
+26,exit_not_dropout,1,Deferred exit (still receiving grants)
+30,exit_not_dropout,1,L3 for validation (still receiving grants)
+32,exit_not_dropout,1,L3 concerns while waiting for matching result (still receiving grants)
+4,administrative,0,Shady
+6,administrative,0,Duplicates
+9,administrative,0,Not registered
+11,administrative,0,Moved to non-4Ps area through BUS type 3
+13,administrative,0,Validated not poor due to change of address
+16,administrative,0,Did not complete registration process
+17,administrative,0,GRS not eligible (regular income)
+20,administrative,0,Failed ECR-2
+21,administrative,0,RPMO approved household for NPMO processing
+23,administrative,0,Migrated to PPIS
+31,administrative,0,Validated non-poor households
+33,administrative,0,Non-poor without SWDI assessment
